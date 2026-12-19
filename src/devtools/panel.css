@@ -1,0 +1,257 @@
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+body {
+  background: #0b1120;
+  color: #f8fafc;
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-size: 12px;
+}
+
+.devtools-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+}
+
+.dt-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  background: #111827;
+  border-bottom: 1px solid #1e293b;
+  flex-wrap: wrap;
+}
+
+.dt-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.dt-logo {
+  width: 24px;
+  height: 24px;
+}
+
+.dt-brand h1 {
+  font-size: 13.5px;
+  font-weight: 700;
+}
+
+.dt-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 2px;
+  flex-wrap: wrap;
+}
+
+.mono {
+  font-family: ui-monospace, monospace;
+  color: #cbd5e1;
+}
+
+.badge {
+  background: rgba(99, 102, 241, 0.2);
+  border: 1px solid rgba(129, 140, 248, 0.45);
+  color: #c7d2fe;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.badge.is-paused {
+  background: rgba(245, 158, 11, 0.2);
+  border-color: rgba(251, 191, 36, 0.45);
+  color: #fde68a;
+}
+
+.badge-muted {
+  color: #94a3b8;
+  font-size: 11px;
+}
+
+.dt-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.btn {
+  border: 1px solid #334155;
+  border-radius: 6px;
+  padding: 5px 10px;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  background: #1e293b;
+  color: #f8fafc;
+}
+
+.btn-primary {
+  background: #4f46e5;
+  border-color: #6366f1;
+}
+
+.btn-primary:hover {
+  background: #4338ca;
+}
+
+.btn-secondary:hover {
+  border-color: #475569;
+}
+
+.btn-xs {
+  padding: 3px 7px;
+  font-size: 11px;
+  margin-right: 4px;
+}
+
+.btn-allow {
+  border-color: rgba(34, 197, 94, 0.45);
+  color: #86efac;
+}
+
+.btn-block {
+  border-color: rgba(244, 63, 94, 0.45);
+  color: #fda4af;
+}
+
+.dt-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  background: #0f172a;
+  border-bottom: 1px solid #1e293b;
+  flex-wrap: wrap;
+}
+
+.dt-filters {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.chip {
+  background: #1e293b;
+  color: #cbd5e1;
+  border: 1px solid #334155;
+  border-radius: 999px;
+  padding: 3px 10px;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.chip.is-active {
+  background: rgba(99, 102, 241, 0.25);
+  border-color: #818cf8;
+  color: #e0e7ff;
+}
+
+#devtools-search {
+  flex: 1;
+  min-width: 190px;
+  background: #0b1120;
+  color: #f8fafc;
+  border: 1px solid #334155;
+  border-radius: 6px;
+  padding: 5px 9px;
+  font-size: 11.5px;
+  outline: none;
+}
+
+#devtools-search:focus {
+  border-color: #6366f1;
+}
+
+.toast {
+  background: rgba(34, 197, 94, 0.18);
+  border: 1px solid rgba(34, 197, 94, 0.45);
+  color: #86efac;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.dt-table-wrap {
+  flex: 1;
+  overflow: auto;
+}
+
+.dt-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.dt-table th {
+  position: sticky;
+  top: 0;
+  background: #111827;
+  color: #94a3b8;
+  text-align: left;
+  padding: 7px 10px;
+  border-bottom: 1px solid #1e293b;
+  font-size: 11px;
+}
+
+.dt-table td {
+  padding: 6px 10px;
+  border-bottom: 1px solid #1e293b;
+  vertical-align: middle;
+}
+
+.dt-table tr:hover td {
+  background: rgba(30, 41, 59, 0.45);
+}
+
+.cell-target {
+  max-width: 440px;
+  word-break: break-all;
+  font-family: ui-monospace, monospace;
+  font-size: 11px;
+  color: #e2e8f0;
+}
+
+.layer-pill {
+  display: inline-block;
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.layer-network {
+  background: rgba(244, 63, 94, 0.18);
+  color: #fda4af;
+}
+
+.layer-cosmetic {
+  background: rgba(56, 189, 248, 0.18);
+  color: #7dd3fc;
+}
+
+.layer-popups {
+  background: rgba(245, 158, 11, 0.2);
+  color: #fde68a;
+}
+
+.empty {
+  text-align: center;
+  color: #94a3b8;
+  padding: 24px 12px;
+}

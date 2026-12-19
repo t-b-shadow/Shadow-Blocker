@@ -16,7 +16,8 @@
     "storage",
     "activeTab",
     "scripting",
-    "alarms"
+    "alarms",
+    "contextMenus"
   ],
   "host_permissions": [
     "<all_urls>"
@@ -36,6 +37,7 @@
     }
   },
   "options_page": "src/options/options.html",
+  "devtools_page": "src/devtools/devtools.html",
   "content_scripts": [
     {
       "matches": [

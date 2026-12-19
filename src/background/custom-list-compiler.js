@@ -1,34 +1,5 @@
 import { RULE_PRIORITY, normalizeDomain } from './storage.js';
-
-const DNR_TYPE_MAP = {
-  script: 'script',
-  image: 'image',
-  stylesheet: 'stylesheet',
-  css: 'stylesheet',
-  xmlhttprequest: 'xmlhttprequest',
-  xhr: 'xmlhttprequest',
-  subdocument: 'sub_frame',
-  sub_frame: 'sub_frame',
-  font: 'font',
-  media: 'media',
-  websocket: 'websocket',
-  ping: 'ping',
-  other: 'other',
-};
-
-const SUBRESOURCE_TYPES = [
-  'sub_frame',
-  'stylesheet',
-  'script',
-  'image',
-  'font',
-  'object',
-  'xmlhttprequest',
-  'ping',
-  'media',
-  'websocket',
-  'other',
-];
+import { SUBRESOURCE_TYPES, parseFilterModifiers } from './filter-utils.js';
 
 const UNSAFE_CSS_RE = /(?::-abp-|:has-text\(|:matches-css|:matches-path|:upward\(|:xpath\(|:remove\(|:style\(|[\n\r{}<\\])/i;
 const HOSTS_IGNORED_NAMES = new Set([
@@ -41,55 +12,6 @@ const HOSTS_IGNORED_NAMES = new Set([
   '0.0.0.0',
 ]);
 
-function parseModifierPart(modifierText) {
-  const condition = {};
-  const parts = modifierText.split(',').map((p) => p.trim()).filter(Boolean);
-  const resourceTypes = [];
-  let hasUnsupported = false;
-
-  for (const part of parts) {
-    const lower = part.toLowerCase();
-    if (lower === 'third-party' || lower === '3p') {
-      condition.domainType = 'thirdParty';
-    } else if (lower === '~third-party' || lower === '1p' || lower === 'first-party') {
-      condition.domainType = 'firstParty';
-    } else if (lower.startsWith('domain=')) {
-      const doms = lower.slice(7).split('|').filter(Boolean);
-      const inc = [];
-      const exc = [];
-      for (const d of doms) {
-        if (d.startsWith('~')) {
-          const clean = normalizeDomain(d.slice(1));
-          if (clean) exc.push(clean);
-        } else {
-          const clean = normalizeDomain(d);
-          if (clean) inc.push(clean);
-        }
-      }
-      if (inc.length > 0) condition.initiatorDomains = inc;
-      if (exc.length > 0) condition.excludedInitiatorDomains = exc;
-    } else if (DNR_TYPE_MAP[lower]) {
-      resourceTypes.push(DNR_TYPE_MAP[lower]);
-    } else if (
-      ['important', 'all', 'match-case'].includes(lower)
-    ) {
-      // Safe no-op modifiers for dynamic rules
-      if (lower === 'match-case') condition.isUrlFilterCaseSensitive = true;
-    } else {
-      hasUnsupported = true;
-      break;
-    }
-  }
-
-  if (hasUnsupported) return null;
-  condition.resourceTypes = resourceTypes.length > 0 ? [...new Set(resourceTypes)] : SUBRESOURCE_TYPES;
-  return condition;
-}
-
-/**
- * Compiles raw Adblock-syntax or hosts-file text in the browser into safe
- * Chrome MV3 DNR payloads (without IDs) + cosmetic rules.
- */
 export function compileCustomFilterList(rawText, { maxNetworkRules = 4000, maxCosmeticGeneric = 500 } = {}) {
   const networkRules = [];
   const cosmeticGeneric = [];
@@ -193,8 +115,10 @@ export function compileCustomFilterList(rawText, { maxNetworkRules = 4000, maxCo
       body = body.slice(0, dollarIdx);
     }
 
-    const parsedCondition = modText ? parseModifierPart(modText) : { resourceTypes: SUBRESOURCE_TYPES };
-    if (!parsedCondition) {
+    const parsedMod = modText
+      ? parseFilterModifiers(modText, { isAllow, allowUnsafe: false, defaultResourceTypes: SUBRESOURCE_TYPES })
+      : { condition: { resourceTypes: SUBRESOURCE_TYPES }, action: { type: isAllow ? 'allow' : 'block' } };
+    if (!parsedMod) {
       skipped += 1;
       continue;
     }
@@ -211,9 +135,9 @@ export function compileCustomFilterList(rawText, { maxNetworkRules = 4000, maxCo
           seenNetwork.add(key);
           networkRules.push({
             priority: isAllow ? RULE_PRIORITY.SUBSCRIPTION + 100 : RULE_PRIORITY.SUBSCRIPTION,
-            action: { type: isAllow ? 'allow' : 'block' },
+            action: parsedMod.action,
             condition: {
-              ...parsedCondition,
+              ...parsedMod.condition,
               requestDomains: [host],
             },
           });
@@ -233,9 +157,9 @@ export function compileCustomFilterList(rawText, { maxNetworkRules = 4000, maxCo
       seenNetwork.add(key);
       networkRules.push({
         priority: isAllow ? RULE_PRIORITY.SUBSCRIPTION + 100 : RULE_PRIORITY.SUBSCRIPTION,
-        action: { type: isAllow ? 'allow' : 'block' },
+        action: parsedMod.action,
         condition: {
-          ...parsedCondition,
+          ...parsedMod.condition,
           urlFilter: cleanBody,
         },
       });

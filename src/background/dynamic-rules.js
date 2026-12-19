@@ -4,6 +4,11 @@ import {
   STATIC_RULESET_IDS,
   normalizeDomain,
 } from './storage.js';
+import {
+  ALL_RESOURCE_TYPES,
+  SUBRESOURCE_TYPES,
+  parseFilterModifiers,
+} from './filter-utils.js';
 
 const COSMETIC_SCRIPT_IDS = [
   'shadow-cosmetic-ads',
@@ -33,31 +38,12 @@ export const TRACKING_QUERY_PARAMS = [
   'mkt_tok',
 ];
 
-const ALL_RESOURCE_TYPES = [
-  'main_frame',
-  'sub_frame',
-  'stylesheet',
-  'script',
-  'image',
-  'font',
-  'object',
-  'xmlhttprequest',
-  'ping',
-  'csp_report',
-  'media',
-  'websocket',
-  'webtransport',
-  'webbundle',
-  'other',
-];
-
-const SUBRESOURCE_TYPES = ALL_RESOURCE_TYPES.filter((t) => t !== 'main_frame');
-
 /**
  * Parses a single user-entered network rule line into a Chrome DNR rule
  * condition+action payload (without ID). Supports plain domains ("ads.foo.com"),
  * ABP domain rules ("||ads.foo.com^"), allow rules ("@@||ok.foo.com^"),
- * or URL filter patterns ("*://foo.com/ads/*").
+ * URL filter patterns ("*://foo.com/ads/*"), and full ABP modifiers
+ * ("$script,third-party,domain=...,removeparam=...,csp=...,document").
  */
 export function parseCustomNetworkRule(rawLine) {
   if (typeof rawLine !== 'string') return null;
@@ -65,10 +51,17 @@ export function parseCustomNetworkRule(rawLine) {
   if (!line || line.startsWith('!') || line.startsWith('#')) return null;
 
   const isAllow = line.startsWith('@@');
-  const body = isAllow ? line.slice(2).trim() : line;
+  let body = isAllow ? line.slice(2).trim() : line;
   if (!body) return null;
 
-  const action = { type: isAllow ? 'allow' : 'block' };
+  let modText = '';
+  const dollarIdx = body.lastIndexOf('$');
+  if (dollarIdx > 0) {
+    modText = body.slice(dollarIdx + 1).trim();
+    body = body.slice(0, dollarIdx).trim();
+    if (!body || !modText) return null;
+  }
+
   const priority = isAllow ? RULE_PRIORITY.ALLOWLIST : RULE_PRIORITY.USER_BLOCK;
 
   const domainCandidate = body.startsWith('||') && body.endsWith('^') && !body.includes('/')
@@ -78,12 +71,16 @@ export function parseCustomNetworkRule(rawLine) {
   if (domainCandidate) {
     const domain = normalizeDomain(domainCandidate);
     if (domain) {
+      const parsedMod = modText
+        ? parseFilterModifiers(modText, { isAllow, allowUnsafe: true, defaultResourceTypes: ALL_RESOURCE_TYPES })
+        : { condition: { resourceTypes: ALL_RESOURCE_TYPES }, action: { type: isAllow ? 'allow' : 'block' } };
+      if (!parsedMod) return null;
       return {
         priority,
-        action,
+        action: parsedMod.action,
         condition: {
+          ...parsedMod.condition,
           requestDomains: [domain],
-          resourceTypes: ALL_RESOURCE_TYPES,
         },
       };
     }
@@ -93,12 +90,17 @@ export function parseCustomNetworkRule(rawLine) {
     return null;
   }
 
+  const parsedMod = modText
+    ? parseFilterModifiers(modText, { isAllow, allowUnsafe: true, defaultResourceTypes: SUBRESOURCE_TYPES })
+    : { condition: { resourceTypes: SUBRESOURCE_TYPES }, action: { type: isAllow ? 'allow' : 'block' } };
+  if (!parsedMod) return null;
+
   return {
     priority,
-    action,
+    action: parsedMod.action,
     condition: {
+      ...parsedMod.condition,
       urlFilter: body,
-      resourceTypes: SUBRESOURCE_TYPES,
     },
   };
 }
@@ -340,7 +342,7 @@ export async function syncDynamicRules(settings, subscriptions = []) {
   return addRules.length;
 }
 
-export async function syncCosmeticContentScripts(settings) {
+export async function syncCosmeticContentScripts(settings, sessionAllowlisted = []) {
   const registered = await chrome.scripting.getRegisteredContentScripts({
     ids: COSMETIC_SCRIPT_IDS,
   });
@@ -354,12 +356,16 @@ export async function syncCosmeticContentScripts(settings) {
     return;
   }
 
+  const allAllowlisted = [
+    ...settings.allowlistedDomains,
+    ...(Array.isArray(sessionAllowlisted) ? sessionAllowlisted : []),
+  ];
   const noCosmeticHosts = Object.entries(settings.sitePolicies ?? {})
     .filter(([, pol]) => pol?.noCosmetic === true)
     .map(([host]) => host);
-  const excludeMatches = buildExcludeMatchPatterns(settings.allowlistedDomains);
+  const excludeMatches = buildExcludeMatchPatterns(allAllowlisted);
   const cosmeticExcludeMatches = buildExcludeMatchPatterns([
-    ...settings.allowlistedDomains,
+    ...allAllowlisted,
     ...noCosmeticHosts,
   ]);
   const toRegister = [];
@@ -419,10 +425,10 @@ export async function syncCosmeticContentScripts(settings) {
   }
 }
 
-export async function syncAllRulesWithChrome(settings, subscriptions = []) {
+export async function syncAllRulesWithChrome(settings, subscriptions = [], sessionAllowlisted = []) {
   await Promise.all([
     syncEnabledStaticRulesets(settings),
     syncDynamicRules(settings, subscriptions),
-    syncCosmeticContentScripts(settings),
+    syncCosmeticContentScripts(settings, sessionAllowlisted),
   ]);
 }

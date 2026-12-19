@@ -43,7 +43,9 @@ export const DEFAULT_FEATURES = {
   popupBlocker: true,
   blockNotifications: true,
   distractionControl: true,
+  blockFloatingVideos: true,
   scriptletsEnabled: true,
+  autoSyncChrome: false,
 };
 
 export const DEFAULT_SETTINGS = {
@@ -184,7 +186,9 @@ export function sanitizeSettings(raw) {
     popupBlocker: input.features?.popupBlocker !== false,
     blockNotifications: input.features?.blockNotifications !== false,
     distractionControl: input.features?.distractionControl !== false,
+    blockFloatingVideos: input.features?.blockFloatingVideos !== false,
     scriptletsEnabled: input.features?.scriptletsEnabled !== false,
+    autoSyncChrome: input.features?.autoSyncChrome === true,
   };
 
   const allowlistedDomains = [...new Set(

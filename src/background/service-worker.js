@@ -26,6 +26,12 @@ import {
   resolveProceduralRulesForHost,
 } from './cosmetic-resolver.js';
 import { compileCustomFilterList } from './custom-list-compiler.js';
+import { ALL_RESOURCE_TYPES } from './filter-utils.js';
+import {
+  getChromeSyncMeta,
+  pullFromChromeSync,
+  pushToChromeSync,
+} from './sync-store.js';
 
 const MAX_TAB_LOGS = 120;
 const MAX_GLOBAL_LOGS = 400;
@@ -181,6 +187,103 @@ async function syncSubscriptionAlarm(settings) {
   }
 }
 
+const SESSION_ALLOWLIST_KEY = 'shadowSessionAllowlist';
+const SESSION_PAUSE_ID_BASE = 750000;
+const SESSION_PAUSE_MAX = 500;
+let memorySessionAllowlist = [];
+
+async function getSessionAllowlist() {
+  try {
+    if (chrome.storage?.session) {
+      const stored = await chrome.storage.session.get(SESSION_ALLOWLIST_KEY);
+      const arr = Array.isArray(stored?.[SESSION_ALLOWLIST_KEY]) ? stored[SESSION_ALLOWLIST_KEY] : [];
+      memorySessionAllowlist = arr.map((d) => normalizeDomain(d)).filter(Boolean);
+      return memorySessionAllowlist;
+    }
+  } catch {
+    // Fallback to in-memory list
+  }
+  return memorySessionAllowlist;
+}
+
+async function saveSessionAllowlist(domains) {
+  const unique = [...new Set((domains || []).map((d) => normalizeDomain(d)).filter(Boolean))].slice(
+    0,
+    SESSION_PAUSE_MAX,
+  );
+  memorySessionAllowlist = unique;
+  try {
+    if (chrome.storage?.session) {
+      await chrome.storage.session.set({ [SESSION_ALLOWLIST_KEY]: unique });
+    }
+  } catch {
+    // Ignore session storage errors in tests
+  }
+  return unique;
+}
+
+async function syncSessionAllowlistRules(enabledDomains) {
+  if (!chrome.declarativeNetRequest?.updateSessionRules) return;
+  const existing = await chrome.declarativeNetRequest.getSessionRules();
+  const removeRuleIds = existing
+    .map((r) => r.id)
+    .filter((id) => id >= SESSION_PAUSE_ID_BASE && id < SESSION_PAUSE_ID_BASE + SESSION_PAUSE_MAX * 2);
+
+  const addRules = [];
+  enabledDomains.forEach((domain, idx) => {
+    addRules.push(
+      {
+        id: SESSION_PAUSE_ID_BASE + idx * 2,
+        priority: RULE_PRIORITY.ALLOWLIST,
+        action: { type: 'allowAllRequests' },
+        condition: {
+          requestDomains: [domain],
+          resourceTypes: ['main_frame', 'sub_frame'],
+        },
+      },
+      {
+        id: SESSION_PAUSE_ID_BASE + idx * 2 + 1,
+        priority: RULE_PRIORITY.ALLOWLIST,
+        action: { type: 'allow' },
+        condition: {
+          initiatorDomains: [domain],
+          resourceTypes: ALL_RESOURCE_TYPES,
+        },
+      },
+    );
+  });
+
+  await chrome.declarativeNetRequest.updateSessionRules({
+    removeRuleIds,
+    addRules,
+  });
+}
+
+async function syncEverythingWithChrome(settings, subscriptions = []) {
+  const sessionAllowlisted = await getSessionAllowlist();
+  await Promise.all([
+    syncAllRulesWithChrome(settings, subscriptions, sessionAllowlisted),
+    syncSessionAllowlistRules(settings.enabledGlobal ? sessionAllowlisted : []),
+  ]);
+}
+
+function mergeSessionIntoSettings(settings, sessionAllowlisted) {
+  if (!Array.isArray(sessionAllowlisted) || sessionAllowlisted.length === 0) {
+    return settings;
+  }
+  return {
+    ...settings,
+    allowlistedDomains: [...new Set([...(settings.allowlistedDomains || []), ...sessionAllowlisted])],
+  };
+}
+
+function maybeAutoSyncChrome(settings, subscriptions) {
+  if (!settings?.features?.autoSyncChrome) return;
+  void pushToChromeSync(settings, subscriptions).catch((err) => {
+    console.warn('Chrome auto-sync warning:', err);
+  });
+}
+
 async function refreshEnabledSubscriptions(targetId = null) {
   const [subs, settings] = await Promise.all([getSubscriptions(), getSettings()]);
   const nextSubs = await Promise.all(subs.map(async (sub) => {
@@ -202,13 +305,55 @@ async function refreshEnabledSubscriptions(targetId = null) {
     }
   }));
   const saved = await saveSubscriptions(nextSubs);
-  await syncAllRulesWithChrome(settings, saved);
+  await syncEverythingWithChrome(settings, saved);
   return saved;
 }
 
+function setupContextMenus() {
+  if (!chrome.contextMenus) return;
+  try {
+    chrome.contextMenus.removeAll(() => {
+      void chrome.runtime.lastError;
+      const items = [
+        {
+          id: 'shadow-pick-element',
+          title: 'Block Element (Shadow Blocker)',
+          contexts: ['page', 'frame', 'selection', 'link', 'image', 'video', 'audio'],
+        },
+        {
+          id: 'shadow-zap-element',
+          title: 'Zap Element (1-Click)',
+          contexts: ['page', 'frame', 'selection', 'link', 'image', 'video', 'audio'],
+        },
+        {
+          id: 'shadow-sep-1',
+          type: 'separator',
+          contexts: ['page', 'frame', 'selection', 'link', 'image', 'video', 'audio'],
+        },
+        {
+          id: 'shadow-pause-once',
+          title: 'Pause Once (This Session)',
+          contexts: ['page'],
+        },
+        {
+          id: 'shadow-toggle-site',
+          title: 'Pause / Resume on This Site',
+          contexts: ['page'],
+        },
+      ];
+      for (const item of items) {
+        chrome.contextMenus.create(item, () => void chrome.runtime.lastError);
+      }
+    });
+  } catch (err) {
+    console.warn('Context menu setup warning:', err);
+  }
+}
+
 async function initializeExtension() {
+  setupContextMenus();
   const [settings, subscriptions] = await Promise.all([getSettings(), getSubscriptions()]);
-  await syncAllRulesWithChrome(settings, subscriptions);
+  await syncEverythingWithChrome(settings, subscriptions);
   await configureBadge(settings);
   await syncSubscriptionAlarm(settings);
 }
@@ -408,6 +553,7 @@ async function buildOptionsPayload() {
     dynamicRules,
     enabledRulesets,
     autoUpdateStored,
+    syncMeta,
   ] = await Promise.all([
     getSettings(),
     getSubscriptions(),
@@ -417,6 +563,7 @@ async function buildOptionsPayload() {
     chrome.declarativeNetRequest.getDynamicRules(),
     chrome.declarativeNetRequest.getEnabledRulesets(),
     chrome.storage.local.get(AUTO_UPDATE_KEY),
+    getChromeSyncMeta(),
   ]);
 
   return {
@@ -425,6 +572,7 @@ async function buildOptionsPayload() {
     stats,
     meta,
     lastAutoUpdateAt: autoUpdateStored[AUTO_UPDATE_KEY] ?? null,
+    syncMeta,
     quotas: {
       availableStaticRules,
       dynamicRulesCount: dynamicRules.length,
@@ -436,25 +584,144 @@ async function buildOptionsPayload() {
   };
 }
 
+async function togglePermanentAllowlist(rawHostname) {
+  const domain = normalizeDomain(rawHostname);
+  if (!domain) throw new Error('Invalid hostname');
+  const [next, subs] = await Promise.all([
+    updateSettings((curr) => {
+      const alreadyPaused = isDomainInList(domain, curr.allowlistedDomains);
+      let allowlistedDomains;
+      if (alreadyPaused) {
+        const hierarchy = new Set(getDomainHierarchy(domain));
+        allowlistedDomains = curr.allowlistedDomains.filter((d) => !hierarchy.has(d));
+      } else {
+        allowlistedDomains = [...curr.allowlistedDomains, domain];
+      }
+      return { ...curr, allowlistedDomains };
+    }),
+    getSubscriptions(),
+  ]);
+  await syncEverythingWithChrome(next, subs);
+  maybeAutoSyncChrome(next, subs);
+  return {
+    settings: next,
+    siteAllowlisted: isDomainInList(domain, next.allowlistedDomains),
+  };
+}
+
+async function toggleSessionAllowlist(rawHostname) {
+  const domain = normalizeDomain(rawHostname);
+  if (!domain) throw new Error('Invalid hostname');
+  const [currSession, settings, subs] = await Promise.all([
+    getSessionAllowlist(),
+    getSettings(),
+    getSubscriptions(),
+  ]);
+  const alreadyPaused = isDomainInList(domain, currSession);
+  let nextSession;
+  if (alreadyPaused) {
+    const hierarchy = new Set(getDomainHierarchy(domain));
+    nextSession = currSession.filter((d) => !hierarchy.has(d));
+  } else {
+    nextSession = [...currSession, domain];
+  }
+  const savedSession = await saveSessionAllowlist(nextSession);
+  await syncEverythingWithChrome(settings, subs);
+  return {
+    sessionAllowlisted: savedSession,
+    siteSessionPaused: isDomainInList(domain, savedSession),
+  };
+}
+
+async function mergeImportedSubscriptions(importedSubs, existingSubs) {
+  const sanitizedMeta = sanitizeSubscriptions(importedSubs);
+  return Promise.all(sanitizedMeta.map(async (metaSub) => {
+    const existing = existingSubs.find((s) => s.url === metaSub.url);
+    if (existing) {
+      return { ...existing, name: metaSub.name, enabled: metaSub.enabled };
+    }
+    try {
+      const text = await fetchSubscriptionText(metaSub.url);
+      const compiled = compileCustomFilterList(text);
+      return {
+        ...metaSub,
+        lastUpdated: new Date().toISOString(),
+        error: null,
+        networkRules: compiled.networkRules,
+        cosmeticGeneric: compiled.cosmeticGeneric,
+        cosmeticDomains: compiled.cosmeticDomains,
+      };
+    } catch (err) {
+      return { ...metaSub, error: err?.message ?? 'Fetch failed during sync/import' };
+    }
+  }));
+}
+
 async function handleMessage(message, sender) {
   switch (message?.type) {
     case 'GET_COSMETIC_RULES': {
       const hostname = message.hostname || (sender.url ? new URL(sender.url).hostname : null);
-      const [settings, cosmeticIndex, subscriptions] = await Promise.all([
+      const [settings, cosmeticIndex, subscriptions, sessionAllowlisted] = await Promise.all([
         getSettings(),
         loadCosmeticIndex(),
         getSubscriptions(),
+        getSessionAllowlist(),
       ]);
-      return resolveCosmeticSelectorsForHost(hostname, cosmeticIndex, settings, subscriptions);
+      return resolveCosmeticSelectorsForHost(
+        hostname,
+        cosmeticIndex,
+        mergeSessionIntoSettings(settings, sessionAllowlisted),
+        subscriptions,
+      );
     }
 
     case 'GET_PROCEDURAL_RULES': {
       const hostname = message.hostname || (sender.url ? new URL(sender.url).hostname : null);
-      const [settings, proceduralIndex] = await Promise.all([
+      const [settings, proceduralIndex, sessionAllowlisted] = await Promise.all([
         getSettings(),
         loadProceduralIndex(),
+        getSessionAllowlist(),
       ]);
-      return resolveProceduralRulesForHost(hostname, proceduralIndex, settings);
+      return resolveProceduralRulesForHost(
+        hostname,
+        proceduralIndex,
+        mergeSessionIntoSettings(settings, sessionAllowlisted),
+      );
+    }
+
+    case 'GET_TAB_INSPECTOR_DATA': {
+      const tabId = typeof message.tabId === 'number' ? message.tabId : null;
+      const rawHost = message.hostname || (tabId !== null ? tabHostMap.get(tabId) : null);
+      const hostname = normalizeDomain(rawHost);
+      const [settings, cosmeticIndex, proceduralIndex, subscriptions, sessionAllowlisted] = await Promise.all([
+        getSettings(),
+        loadCosmeticIndex(),
+        loadProceduralIndex(),
+        getSubscriptions(),
+        getSessionAllowlist(),
+      ]);
+      const effectiveSettings = mergeSessionIntoSettings(settings, sessionAllowlisted);
+      const cosmetic = hostname
+        ? resolveCosmeticSelectorsForHost(hostname, cosmeticIndex, effectiveSettings, subscriptions)
+        : { active: false, selectors: [] };
+      const procedural = hostname
+        ? resolveProceduralRulesForHost(hostname, proceduralIndex, effectiveSettings)
+        : { active: false, rules: [] };
+      return {
+        tabId,
+        hostname,
+        enabledGlobal: settings.enabledGlobal,
+        siteAllowlisted: hostname ? isDomainInList(hostname, settings.allowlistedDomains) : false,
+        siteSessionPaused: hostname ? isDomainInList(hostname, sessionAllowlisted) : false,
+        sitePolicy: getSitePolicy(hostname, settings.sitePolicies),
+        entries: tabId !== null ? (tabMatchedLogs.get(tabId) ?? []) : [],
+        cosmetic: {
+          active: cosmetic.active,
+          selectors: cosmetic.selectors ?? [],
+          customSelectors: hostname ? (settings.customCosmeticRules?.[hostname] ?? []) : [],
+          proceduralCount: procedural.rules?.length ?? 0,
+        },
+      };
     }
 
     case 'GET_LAST_SECURITY_BLOCK': {
@@ -544,7 +811,8 @@ async function handleMessage(message, sender) {
         }),
         getSubscriptions(),
       ]);
-      await syncAllRulesWithChrome(next, subs);
+      await syncEverythingWithChrome(next, subs);
+      maybeAutoSyncChrome(next, subs);
       return { added: rule, settings: next };
     }
 
@@ -562,14 +830,18 @@ async function handleMessage(message, sender) {
 
     case 'GET_POPUP_STATE': {
       await flushStats();
-      const [settings, activeTab, meta, stats] = await Promise.all([
+      const [settings, activeTab, meta, stats, sessionAllowlisted] = await Promise.all([
         getSettings(),
         getActiveTabInfo(),
         loadMeta(),
         getStats(),
+        getSessionAllowlist(),
       ]);
       const siteAllowlisted = activeTab.hostname
         ? isDomainInList(activeTab.hostname, settings.allowlistedDomains)
+        : false;
+      const siteSessionPaused = activeTab.hostname
+        ? isDomainInList(activeTab.hostname, sessionAllowlisted)
         : false;
       const sitePolicy = activeTab.hostname
         ? getSitePolicy(activeTab.hostname, settings.sitePolicies)
@@ -582,12 +854,17 @@ async function handleMessage(message, sender) {
         settings,
         activeTab,
         siteAllowlisted,
+        siteSessionPaused,
         sitePolicy,
         blockedCount,
         recentMatches,
         meta,
         stats,
       };
+    }
+
+    case 'TOGGLE_SESSION_ALLOWLIST': {
+      return toggleSessionAllowlist(message.hostname);
     }
 
     case 'TOGGLE_SITE_POLICY': {
@@ -617,7 +894,8 @@ async function handleMessage(message, sender) {
         }),
         getSubscriptions(),
       ]);
-      await syncAllRulesWithChrome(next, subs);
+      await syncEverythingWithChrome(next, subs);
+      maybeAutoSyncChrome(next, subs);
       return {
         settings: next,
         sitePolicy: getSitePolicy(domain, next.sitePolicies),
@@ -635,7 +913,8 @@ async function handleMessage(message, sender) {
         }),
         getSubscriptions(),
       ]);
-      await syncAllRulesWithChrome(next, subs);
+      await syncEverythingWithChrome(next, subs);
+      maybeAutoSyncChrome(next, subs);
       return { settings: next };
     }
 
@@ -647,9 +926,10 @@ async function handleMessage(message, sender) {
         })),
         getSubscriptions(),
       ]);
-      await syncAllRulesWithChrome(next, subs);
+      await syncEverythingWithChrome(next, subs);
       await configureBadge(next);
       await syncSubscriptionAlarm(next);
+      maybeAutoSyncChrome(next, subs);
       return { settings: next };
     }
 
@@ -668,32 +948,13 @@ async function handleMessage(message, sender) {
         })),
         getSubscriptions(),
       ]);
-      await syncAllRulesWithChrome(next, subs);
+      await syncEverythingWithChrome(next, subs);
+      maybeAutoSyncChrome(next, subs);
       return { settings: next };
     }
 
     case 'TOGGLE_SITE_ALLOWLIST': {
-      const domain = normalizeDomain(message.hostname);
-      if (!domain) throw new Error('Invalid hostname');
-      const [next, subs] = await Promise.all([
-        updateSettings((curr) => {
-          const alreadyPaused = isDomainInList(domain, curr.allowlistedDomains);
-          let allowlistedDomains;
-          if (alreadyPaused) {
-            const hierarchy = new Set(getDomainHierarchy(domain));
-            allowlistedDomains = curr.allowlistedDomains.filter((d) => !hierarchy.has(d));
-          } else {
-            allowlistedDomains = [...curr.allowlistedDomains, domain];
-          }
-          return { ...curr, allowlistedDomains };
-        }),
-        getSubscriptions(),
-      ]);
-      await syncAllRulesWithChrome(next, subs);
-      return {
-        settings: next,
-        siteAllowlisted: isDomainInList(domain, next.allowlistedDomains),
-      };
+      return togglePermanentAllowlist(message.hostname);
     }
 
     case 'ADD_CUSTOM_COSMETIC_RULE': {
@@ -701,34 +962,42 @@ async function handleMessage(message, sender) {
       const selector = typeof message.selector === 'string' ? message.selector.trim() : '';
       if (!host || !selector) throw new Error('Invalid domain or CSS selector');
 
-      const next = await updateSettings((curr) => {
-        const existing = curr.customCosmeticRules[host] ?? [];
-        if (existing.includes(selector)) return curr;
-        return {
-          ...curr,
-          customCosmeticRules: {
-            ...curr.customCosmeticRules,
-            [host]: [...existing, selector],
-          },
-        };
-      });
+      const [next, subs] = await Promise.all([
+        updateSettings((curr) => {
+          const existing = curr.customCosmeticRules[host] ?? [];
+          if (existing.includes(selector)) return curr;
+          return {
+            ...curr,
+            customCosmeticRules: {
+              ...curr.customCosmeticRules,
+              [host]: [...existing, selector],
+            },
+          };
+        }),
+        getSubscriptions(),
+      ]);
+      maybeAutoSyncChrome(next, subs);
       return { settings: next };
     }
 
     case 'REMOVE_CUSTOM_COSMETIC_RULE': {
       const host = normalizeDomain(message.hostname);
       const selector = typeof message.selector === 'string' ? message.selector.trim() : '';
-      const next = await updateSettings((curr) => {
-        const existing = curr.customCosmeticRules[host] ?? [];
-        const filtered = existing.filter((s) => s !== selector);
-        const nextCosmetic = { ...curr.customCosmeticRules };
-        if (filtered.length > 0) {
-          nextCosmetic[host] = filtered;
-        } else {
-          delete nextCosmetic[host];
-        }
-        return { ...curr, customCosmeticRules: nextCosmetic };
-      });
+      const [next, subs] = await Promise.all([
+        updateSettings((curr) => {
+          const existing = curr.customCosmeticRules[host] ?? [];
+          const filtered = existing.filter((s) => s !== selector);
+          const nextCosmetic = { ...curr.customCosmeticRules };
+          if (filtered.length > 0) {
+            nextCosmetic[host] = filtered;
+          } else {
+            delete nextCosmetic[host];
+          }
+          return { ...curr, customCosmeticRules: nextCosmetic };
+        }),
+        getSubscriptions(),
+      ]);
+      maybeAutoSyncChrome(next, subs);
       return { settings: next };
     }
 
@@ -737,9 +1006,10 @@ async function handleMessage(message, sender) {
         saveSettings(message.settings),
         getSubscriptions(),
       ]);
-      await syncAllRulesWithChrome(next, subs);
+      await syncEverythingWithChrome(next, subs);
       await configureBadge(next);
       await syncSubscriptionAlarm(next);
+      maybeAutoSyncChrome(next, subs);
       return { settings: next };
     }
 
@@ -779,7 +1049,8 @@ async function handleMessage(message, sender) {
       };
 
       const saved = await saveSubscriptions([...existingSubs, newSub]);
-      await syncAllRulesWithChrome(settings, saved);
+      await syncEverythingWithChrome(settings, saved);
+      maybeAutoSyncChrome(settings, saved);
       return buildOptionsPayload();
     }
 
@@ -791,7 +1062,8 @@ async function handleMessage(message, sender) {
           : s
       ));
       const saved = await saveSubscriptions(nextSubs);
-      await syncAllRulesWithChrome(settings, saved);
+      await syncEverythingWithChrome(settings, saved);
+      maybeAutoSyncChrome(settings, saved);
       return buildOptionsPayload();
     }
 
@@ -806,7 +1078,8 @@ async function handleMessage(message, sender) {
     case 'REMOVE_SUBSCRIPTION': {
       const [subs, settings] = await Promise.all([getSubscriptions(), getSettings()]);
       const saved = await saveSubscriptions(subs.filter((s) => s.id !== message.id));
-      await syncAllRulesWithChrome(settings, saved);
+      await syncEverythingWithChrome(settings, saved);
+      maybeAutoSyncChrome(settings, saved);
       return buildOptionsPayload();
     }
 
@@ -844,42 +1117,43 @@ async function handleMessage(message, sender) {
       let nextSubs = await getSubscriptions();
 
       if (Array.isArray(payload.subscriptions)) {
-        const sanitizedMeta = sanitizeSubscriptions(payload.subscriptions);
-        const merged = await Promise.all(sanitizedMeta.map(async (metaSub) => {
-          const existing = nextSubs.find((s) => s.url === metaSub.url);
-          if (existing) {
-            return { ...existing, name: metaSub.name, enabled: metaSub.enabled };
-          }
-          try {
-            const text = await fetchSubscriptionText(metaSub.url);
-            const compiled = compileCustomFilterList(text);
-            return {
-              ...metaSub,
-              lastUpdated: new Date().toISOString(),
-              error: null,
-              networkRules: compiled.networkRules,
-              cosmeticGeneric: compiled.cosmeticGeneric,
-              cosmeticDomains: compiled.cosmeticDomains,
-            };
-          } catch (err) {
-            return { ...metaSub, error: err?.message ?? 'Fetch failed during import' };
-          }
-        }));
+        const merged = await mergeImportedSubscriptions(payload.subscriptions, nextSubs);
         nextSubs = await saveSubscriptions(merged);
       }
 
-      await syncAllRulesWithChrome(nextSettings, nextSubs);
+      await syncEverythingWithChrome(nextSettings, nextSubs);
+      await configureBadge(nextSettings);
+      await syncSubscriptionAlarm(nextSettings);
+      return buildOptionsPayload();
+    }
+
+    case 'SYNC_PUSH_CHROME': {
+      const [settings, subs] = await Promise.all([getSettings(), getSubscriptions()]);
+      await pushToChromeSync(settings, subs);
+      return buildOptionsPayload();
+    }
+
+    case 'SYNC_PULL_CHROME': {
+      const decoded = await pullFromChromeSync();
+      const existingSubs = await getSubscriptions();
+      const mergedSubs = await mergeImportedSubscriptions(decoded.subscriptions, existingSubs);
+      const [nextSettings, savedSubs] = await Promise.all([
+        saveSettings(decoded.settings),
+        saveSubscriptions(mergedSubs),
+      ]);
+      await syncEverythingWithChrome(nextSettings, savedSubs);
       await configureBadge(nextSettings);
       await syncSubscriptionAlarm(nextSettings);
       return buildOptionsPayload();
     }
 
     case 'RESET_ALL_SETTINGS': {
+      await saveSessionAllowlist([]);
       const [nextSettings, nextSubs] = await Promise.all([
         saveSettings(DEFAULT_SETTINGS),
         saveSubscriptions([]),
       ]);
-      await syncAllRulesWithChrome(nextSettings, nextSubs);
+      await syncEverythingWithChrome(nextSettings, nextSubs);
       await configureBadge(nextSettings);
       await syncSubscriptionAlarm(nextSettings);
       return buildOptionsPayload();
@@ -910,3 +1184,30 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     .catch((err) => sendResponse({ ok: false, error: err?.message ?? String(err) }));
   return true;
 });
+
+if (chrome.contextMenus?.onClicked) {
+  chrome.contextMenus.onClicked.addListener((info, tab) => {
+    if (!tab?.id || !tab?.url || !/^https?:\/\//i.test(tab.url)) return;
+    if (info.menuItemId === 'shadow-pick-element') {
+      void chrome.scripting.executeScript({
+        target: { tabId: tab.id },
+        files: ['src/content/picker.js'],
+      });
+    } else if (info.menuItemId === 'shadow-zap-element') {
+      void chrome.scripting.executeScript({
+        target: { tabId: tab.id },
+        files: ['src/content/zapper.js'],
+      });
+    } else if (info.menuItemId === 'shadow-pause-once') {
+      const host = extractHostnameSafe(tab.url);
+      if (host) {
+        void toggleSessionAllowlist(host).then(() => chrome.tabs.reload(tab.id));
+      }
+    } else if (info.menuItemId === 'shadow-toggle-site') {
+      const host = extractHostnameSafe(tab.url);
+      if (host) {
+        void togglePermanentAllowlist(host).then(() => chrome.tabs.reload(tab.id));
+      }
+    }
+  });
+}

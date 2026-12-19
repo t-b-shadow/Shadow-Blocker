@@ -289,6 +289,16 @@
                   <span class="slider"></span>
                 </label>
               </div>
+              <div class="toggle-row">
+                <div>
+                  <div class="toggle-title">Block Floating &amp; Sticky Videos</div>
+                  <div class="toggle-desc">Hides corner sticky/floating article video players while scrolling</div>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" data-feature="blockFloatingVideos" />
+                  <span class="slider"></span>
+                </label>
+              </div>
             </div>
           </div>
         </div>
@@ -356,6 +366,13 @@
             <button class="chip-btn" data-preset-name="Dan Pollock Hosts" data-preset-url="https://someonewhocares.org/hosts/zero/hosts">+ Dan Pollock Hosts</button>
           </div>
 
+          <div id="regional-presets-list" class="preset-row"></div>
+
+          <div id="locale-rec-banner" class="locale-rec-banner" hidden>
+            <span id="locale-rec-text">Recommended regional list for your browser language.</span>
+            <button id="locale-rec-btn" class="btn btn-primary">Add Regional List</button>
+          </div>
+
           <div id="subscriptions-list" class="subs-list"></div>
         </div>
       </section>
@@ -383,11 +400,11 @@
             <div class="card-head">
               <div>
                 <h2>Custom Network Rules</h2>
-                <p class="muted">Supports domains, <code>||domain^</code>, <code>@@||allow^</code>, and URL filters.</p>
+                <p class="muted">Supports <code>||domain^</code>, <code>@@||allow^</code>, <code>$script,3p,domain=...</code>, <code>$removeparam=</code>, <code>$csp=</code>, and <code>$document</code>.</p>
               </div>
               <span id="network-validation-pill" class="badge-muted">0 valid rules</span>
             </div>
-            <textarea id="custom-network-text" rows="10" placeholder="||doubleclick.net^&#10;bad-tracker.example&#10;@@||safe-partner.example^&#10;*://cdn.example.com/ads/*"></textarea>
+            <textarea id="custom-network-text" rows="10" placeholder="||doubleclick.net^&#10;||tracker.example^$script,third-party,domain=news.example&#10;*://shop.example/*$removeparam=fbclid&#10;||untrusted.example^$csp=script-src 'self'&#10;@@||safe-partner.example^$document"></textarea>
             <div class="row-between">
               <span class="muted-xs">Lines starting with <code>!</code> or <code>#</code> are treated as comments.</span>
               <button id="save-network-btn" class="btn btn-primary">Save Network Rules</button>
@@ -452,6 +469,30 @@
               <button id="test-run-btn" class="btn btn-primary">Test URL</button>
             </div>
             <pre id="test-output" class="code-out">Enter a URL above and click Test URL.</pre>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2>Chrome Account Sync</h2>
+              <p class="muted">Sync your settings, shields, allowlist, custom rules, and subscription links across signed-in Chrome browsers.</p>
+            </div>
+            <span id="sync-status-badge" class="badge-muted">Not synced yet</span>
+          </div>
+          <div class="toggle-row compact-toggle">
+            <div>
+              <div class="toggle-title">Auto-Sync Settings to Chrome Profile</div>
+              <div class="toggle-desc">Automatically pushes changes to <code>chrome.storage.sync</code> (chunked safely under 8 KB/item)</div>
+            </div>
+            <label class="switch">
+              <input type="checkbox" data-feature="autoSyncChrome" />
+              <span class="slider"></span>
+            </label>
+          </div>
+          <div class="backup-actions">
+            <button id="sync-push-btn" class="btn btn-primary">Push to Chrome Sync</button>
+            <button id="sync-pull-btn" class="btn btn-secondary">Pull from Chrome Sync</button>
           </div>
         </div>
 

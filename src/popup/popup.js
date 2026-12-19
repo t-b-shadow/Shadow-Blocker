@@ -6,6 +6,7 @@ import {
 const globalToggle = document.getElementById('global-toggle');
 const totalRulesMeta = document.getElementById('total-rules-meta');
 const siteHostname = document.getElementById('site-hostname');
+const sessionToggleBtn = document.getElementById('session-toggle-btn');
 const siteToggleBtn = document.getElementById('site-toggle-btn');
 const blockedCountEl = document.getElementById('blocked-count');
 const lifetimeCountEl = document.getElementById('lifetime-count');
@@ -65,7 +66,7 @@ function renderMatchedLogs(matches) {
 
 function renderState(state) {
   currentState = state;
-  const { settings, activeTab, siteAllowlisted, blockedCount, recentMatches, meta, sitePolicy } = state;
+  const { settings, activeTab, siteAllowlisted, siteSessionPaused, blockedCount, recentMatches, meta, sitePolicy } = state;
 
   globalToggle.checked = settings.enabledGlobal;
 
@@ -82,12 +83,14 @@ function renderState(state) {
   }
 
   const isWebPage = Boolean(activeTab?.hostname);
+  const effectivelyPaused = Boolean(siteAllowlisted || siteSessionPaused);
   siteHostname.textContent = isWebPage ? activeTab.hostname : 'System / Special Tab';
+  sessionToggleBtn.disabled = !isWebPage || !settings.enabledGlobal || siteAllowlisted;
   siteToggleBtn.disabled = !isWebPage || !settings.enabledGlobal;
   zapperBtn.disabled = !isWebPage;
-  pickerBtn.disabled = !isWebPage || !settings.enabledGlobal || siteAllowlisted;
+  pickerBtn.disabled = !isWebPage || !settings.enabledGlobal || effectivelyPaused;
 
-  const policyDisabled = !isWebPage || !settings.enabledGlobal || siteAllowlisted;
+  const policyDisabled = !isWebPage || !settings.enabledGlobal || effectivelyPaused;
   for (const btn of policyButtons) {
     const key = btn.dataset.policy;
     const isActive = Boolean(sitePolicy?.[key]);
@@ -97,14 +100,20 @@ function renderState(state) {
   }
 
   if (!isWebPage) {
+    sessionToggleBtn.textContent = 'Pause once';
+    sessionToggleBtn.classList.remove('is-session-paused');
     siteToggleBtn.textContent = 'Unavailable';
     siteToggleBtn.classList.remove('is-paused');
-  } else if (siteAllowlisted) {
-    siteToggleBtn.textContent = 'Resume on site';
-    siteToggleBtn.classList.add('is-paused');
   } else {
-    siteToggleBtn.textContent = 'Pause on site';
-    siteToggleBtn.classList.remove('is-paused');
+    sessionToggleBtn.textContent = siteSessionPaused ? 'Resume session' : 'Pause once';
+    sessionToggleBtn.classList.toggle('is-session-paused', Boolean(siteSessionPaused));
+    if (siteAllowlisted) {
+      siteToggleBtn.textContent = 'Resume on site';
+      siteToggleBtn.classList.add('is-paused');
+    } else {
+      siteToggleBtn.textContent = 'Pause on site';
+      siteToggleBtn.classList.remove('is-paused');
+    }
   }
 
   blockedCountEl.textContent = String(blockedCount ?? 0);
@@ -139,6 +148,16 @@ for (const toggle of rulesetToggles) {
     await refresh();
   });
 }
+
+sessionToggleBtn.addEventListener('click', async () => {
+  if (!currentState?.activeTab?.hostname) return;
+  await sendMessage({
+    type: 'TOGGLE_SESSION_ALLOWLIST',
+    hostname: currentState.activeTab.hostname,
+  });
+  reloadBanner.hidden = false;
+  await refresh();
+});
 
 siteToggleBtn.addEventListener('click', async () => {
   if (!currentState?.activeTab?.hostname) return;

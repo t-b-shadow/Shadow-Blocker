@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Shadow Blocker DevTools Inspector</title>
+  <link rel="stylesheet" href="panel.css" />
+</head>
+<body>
+  <div class="devtools-shell">
+    <header class="dt-header">
+      <div class="dt-brand">
+        <img src="../../icons/icon32.png" alt="" class="dt-logo" />
+        <div>
+          <h1>Shadow Blocker Inspector</h1>
+          <div class="dt-meta">
+            <span id="inspected-host" class="mono">—</span>
+            <span id="state-pill" class="badge">Loading...</span>
+            <span id="audit-summary" class="badge-muted">0 matched items</span>
+          </div>
+        </div>
+      </div>
+      <div class="dt-actions">
+        <button id="refresh-audit-btn" class="btn btn-primary">Refresh Audit</button>
+        <button id="devtools-pick-btn" class="btn btn-secondary">Block Element</button>
+        <button id="open-full-logger-btn" class="btn btn-secondary">Global Logger</button>
+      </div>
+    </header>
+
+    <section class="dt-toolbar">
+      <div class="dt-filters">
+        <button class="chip is-active" data-kind="all">All</button>
+        <button class="chip" data-kind="network">Network Blocked</button>
+        <button class="chip" data-kind="cosmetic">Cosmetic Hidden</button>
+        <button class="chip" data-kind="popups">Popups</button>
+      </div>
+      <input id="devtools-search" type="search" placeholder="Filter by URL, selector, ruleset, or type..." />
+      <span id="dt-toast" class="toast" hidden></span>
+    </section>
+
+    <main class="dt-table-wrap">
+      <table class="dt-table">
+        <thead>
+          <tr>
+            <th>Layer</th>
+            <th>Detail / Type</th>
+            <th>Target URL or CSS Selector</th>
+            <th>Rule / Hits</th>
+            <th>Action</th>
+          </tr>
+        </thead>
+        <tbody id="audit-tbody">
+          <tr><td colspan="5" class="empty">Open or reload an HTTP/HTTPS page and click Refresh Audit.</td></tr>
+        </tbody>
+      </table>
+    </main>
+  </div>
+  <script src="panel.js"></script>
+</body>
+</html>

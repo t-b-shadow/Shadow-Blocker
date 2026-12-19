@@ -6,6 +6,7 @@
   const STYLE_ID = 'shadow-blocker-cosmetic-domain';
   const CUSTOM_STYLE_ID = 'shadow-blocker-cosmetic-custom';
   const DISTRACTION_STYLE_ID = 'shadow-blocker-distractions';
+  const FLOATING_VIDEO_STYLE_ID = 'shadow-blocker-floating-videos';
 
   const COOKIE_MODAL_PROBE_SELECTOR = [
     '#onetrust-consent-sdk',
@@ -26,6 +27,20 @@
     '.fb_dialog',
     '[id*="newsletter-modal" i]',
     '[class*="newsletter-popup" i]',
+  ];
+
+  const FLOATING_VIDEO_SELECTORS = [
+    '.jw-flag-floating .jw-wrapper',
+    '.jw-flag-floating',
+    '.vjs-floating',
+    '[class*="floating-video" i]',
+    '[id*="floating-video" i]',
+    '[class*="floating-player" i]',
+    '[id*="floating-player" i]',
+    '[class*="sticky-video" i]',
+    '[id*="sticky-video" i]',
+    '[class*="sticky-player" i]',
+    '[data-floating-player="true"]',
   ];
 
   function attachStyle(id, cssText) {
@@ -110,6 +125,10 @@
 
       if (response.distractionControl) {
         attachStyle(DISTRACTION_STYLE_ID, buildHideCss(DISTRACTION_SELECTORS));
+      }
+
+      if (response.blockFloatingVideos) {
+        attachStyle(FLOATING_VIDEO_STYLE_ID, buildHideCss(FLOATING_VIDEO_SELECTORS));
       }
 
       if (response.unlockCookieScroll) {

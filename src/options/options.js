@@ -1,5 +1,13 @@
 import { parseCustomNetworkRule } from '../background/dynamic-rules.js';
-import { getLocalDateKey, normalizeDomain } from '../background/storage.js';
+import {
+  DEFAULT_FEATURES,
+  getLocalDateKey,
+  normalizeDomain,
+} from '../background/storage.js';
+import {
+  REGIONAL_PRESETS,
+  recommendRegionalPreset,
+} from '../background/regional-lists.js';
 import {
   clearLocalLifetimeStats,
   readLocalLifetimeStats,
@@ -292,11 +300,52 @@ function renderOverview(data) {
 
   for (const toggle of featureToggles) {
     const key = toggle.dataset.feature;
-    toggle.checked = settings.features?.[key] !== false;
+    toggle.checked = Boolean(settings.features?.[key] ?? DEFAULT_FEATURES[key]);
     toggle.disabled = !settings.enabledGlobal;
   }
 
   renderStatsSection(stats);
+}
+
+const regionalPresetsList = document.getElementById('regional-presets-list');
+const localeRecBanner = document.getElementById('locale-rec-banner');
+const localeRecText = document.getElementById('locale-rec-text');
+const localeRecBtn = document.getElementById('locale-rec-btn');
+let recommendedLocalePreset = null;
+
+function renderRegionalPresets(subscriptions = []) {
+  const existingUrls = new Set((subscriptions || []).map((s) => s.url));
+  if (regionalPresetsList) {
+    regionalPresetsList.textContent = '';
+    const label = document.createElement('span');
+    label.className = 'muted-xs';
+    label.textContent = 'Regional lists:';
+    regionalPresetsList.appendChild(label);
+
+    for (const preset of REGIONAL_PRESETS) {
+      const btn = document.createElement('button');
+      btn.className = 'chip-btn';
+      const added = existingUrls.has(preset.url);
+      btn.textContent = added ? `✓ ${preset.name}` : `+ ${preset.name}`;
+      btn.disabled = added;
+      btn.title = preset.label;
+      btn.addEventListener('click', () => {
+        void subscribePreset(preset.name, preset.url);
+      });
+      regionalPresetsList.appendChild(btn);
+    }
+  }
+
+  recommendedLocalePreset = recommendRegionalPreset(navigator.language, subscriptions);
+  if (localeRecBanner && localeRecText && localeRecBtn) {
+    if (recommendedLocalePreset) {
+      localeRecBanner.hidden = false;
+      localeRecText.textContent = `Detected browser locale "${navigator.language}" — add ${recommendedLocalePreset.label}?`;
+      localeRecBtn.textContent = `+ Add ${recommendedLocalePreset.name}`;
+    } else {
+      localeRecBanner.hidden = true;
+    }
+  }
 }
 
 function renderListsTab(data) {
@@ -305,6 +354,8 @@ function renderListsTab(data) {
   metaGeneratedAt.textContent = meta?.generatedAt
     ? `Built ${formatDateDDMMYY(meta.generatedAt)}`
     : 'Built-in lists';
+
+  renderRegionalPresets(subscriptions);
 
   builtinListsGrid.textContent = '';
   for (const [name, info] of Object.entries(meta?.rulesets ?? {})) {
@@ -544,6 +595,9 @@ function renderQuotas(meta, quotas) {
 
 const lastAutoUpdateEl = document.getElementById('last-auto-update');
 const sitePoliciesList = document.getElementById('site-policies-list');
+const syncStatusBadge = document.getElementById('sync-status-badge');
+const syncPushBtn = document.getElementById('sync-push-btn');
+const syncPullBtn = document.getElementById('sync-pull-btn');
 
 const SITE_POLICY_LABELS = {
   noCosmetic: 'No Cosmetic',
@@ -624,6 +678,14 @@ function applyPayload(data) {
       lastAutoUpdateEl.textContent = 'Auto-update: Off';
     } else {
       lastAutoUpdateEl.textContent = 'Auto-update: Scheduled (24h)';
+    }
+  }
+  if (syncStatusBadge) {
+    if (data.syncMeta?.updatedAt) {
+      const kb = ((data.syncMeta.bytes ?? 0) / 1024).toFixed(1);
+      syncStatusBadge.textContent = `Synced ${formatDateDDMMYY(data.syncMeta.updatedAt)} ${new Date(data.syncMeta.updatedAt).toLocaleTimeString()} · ${kb} KB`;
+    } else {
+      syncStatusBadge.textContent = 'Not synced yet';
     }
   }
   renderAllowlist(data.settings.allowlistedDomains);
@@ -732,11 +794,23 @@ subAddBtn.addEventListener('click', () => {
   void addSubscriptionFromInputs();
 });
 
+function subscribePreset(name, url) {
+  subNameInput.value = name || '';
+  subUrlInput.value = url || '';
+  return addSubscriptionFromInputs();
+}
+
 for (const chip of presetButtons) {
   chip.addEventListener('click', () => {
-    subNameInput.value = chip.dataset.presetName || '';
-    subUrlInput.value = chip.dataset.presetUrl || '';
-    void addSubscriptionFromInputs();
+    void subscribePreset(chip.dataset.presetName, chip.dataset.presetUrl);
+  });
+}
+
+if (localeRecBtn) {
+  localeRecBtn.addEventListener('click', () => {
+    if (recommendedLocalePreset) {
+      void subscribePreset(recommendedLocalePreset.name, recommendedLocalePreset.url);
+    }
   });
 }
 
@@ -857,6 +931,41 @@ testRunBtn.addEventListener('click', () => {
 testUrlInput.addEventListener('keydown', (e) => {
   if (e.key === 'Enter') void runUrlMatchTest();
 });
+
+// Chrome Account Sync
+if (syncPushBtn) {
+  syncPushBtn.addEventListener('click', async () => {
+    syncPushBtn.disabled = true;
+    syncPushBtn.textContent = 'Syncing...';
+    try {
+      const res = await sendMessage({ type: 'SYNC_PUSH_CHROME' });
+      applyPayload(res);
+      flashToast('Settings pushed to Chrome Sync');
+    } catch (err) {
+      flashToast(err.message, true);
+    } finally {
+      syncPushBtn.disabled = false;
+      syncPushBtn.textContent = 'Push to Chrome Sync';
+    }
+  });
+}
+
+if (syncPullBtn) {
+  syncPullBtn.addEventListener('click', async () => {
+    syncPullBtn.disabled = true;
+    syncPullBtn.textContent = 'Pulling...';
+    try {
+      const res = await sendMessage({ type: 'SYNC_PULL_CHROME' });
+      applyPayload(res);
+      flashToast('Settings pulled from Chrome Sync');
+    } catch (err) {
+      flashToast(err.message, true);
+    } finally {
+      syncPullBtn.disabled = false;
+      syncPullBtn.textContent = 'Pull from Chrome Sync';
+    }
+  });
+}
 
 // Backup, Import & Reset
 exportBackupBtn.addEventListener('click', async () => {

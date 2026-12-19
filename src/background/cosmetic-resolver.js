@@ -31,6 +31,7 @@ export function resolveCosmeticSelectorsForHost(
       popupBlocker: false,
       blockNotifications: false,
       distractionControl: false,
+      blockFloatingVideos: false,
       unwrapBounceLinks: false,
     };
   }
@@ -119,6 +120,9 @@ export function resolveCosmeticSelectorsForHost(
     blockNotifications: Boolean(features.blockNotifications !== false),
     distractionControl: Boolean(
       cosmeticAllowed && settings.enabledRulesets.annoyances && features.distractionControl !== false,
+    ),
+    blockFloatingVideos: Boolean(
+      cosmeticAllowed && settings.enabledRulesets.annoyances && features.blockFloatingVideos !== false,
     ),
     unwrapBounceLinks: Boolean(features.unwrapBounceLinks !== false),
     selectors: [...selectors],

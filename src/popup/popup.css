@@ -92,6 +92,23 @@ h1 {
   gap: 2px;
 }
 
+.site-actions {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.site-actions .btn {
+  padding: 6px 8px;
+  font-size: 11px;
+}
+
+.btn-secondary.is-session-paused {
+  background: rgba(245, 158, 11, 0.2);
+  color: #fde68a;
+  border: 1px solid rgba(245, 158, 11, 0.45);
+}
+
 .label {
   font-size: 10px;
   text-transform: uppercase;

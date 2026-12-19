@@ -730,3 +730,77 @@ test('Batch 3: per-site policies, DNR modifyHeaders hardening, and bounce-link u
   assert.equal(googleAnchor.hasAttribute('data-saferedirecturl'), false);
   assert.equal(fbAnchor.getAttribute('href'), 'https://social.example/story');
 });
+
+test('Batch 4: full ABP custom modifiers, Chrome sync chunking, regional presets, floating video shield, and manifest', async () => {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const dynamicRules = await import('../src/background/dynamic-rules.js');
+  const filterUtils = await import('../src/background/filter-utils.js');
+  const syncStore = await import('../src/background/sync-store.js');
+  const regional = await import('../src/background/regional-lists.js');
+  const cosmeticResolver = await import('../src/background/cosmetic-resolver.js');
+  const storage = await import('../src/background/storage.js');
+
+  const manifest = JSON.parse(fs.readFileSync(path.resolve('manifest.json'), 'utf8'));
+  assert.equal(manifest.permissions.includes('contextMenus'), true);
+  assert.equal(manifest.devtools_page, 'src/devtools/devtools.html');
+
+  // 1. Custom network rules with full ABP modifiers
+  const scriptRule = dynamicRules.parseCustomNetworkRule('||tracker.example^$script,third-party,domain=news.example|~trusted.example');
+  assert.equal(scriptRule.action.type, 'block');
+  assert.deepEqual(scriptRule.condition.requestDomains, ['tracker.example']);
+  assert.equal(scriptRule.condition.domainType, 'thirdParty');
+  assert.deepEqual(scriptRule.condition.resourceTypes, ['script']);
+  assert.deepEqual(scriptRule.condition.initiatorDomains, ['news.example']);
+  assert.deepEqual(scriptRule.condition.excludedInitiatorDomains, ['trusted.example']);
+
+  const removeParamRule = dynamicRules.parseCustomNetworkRule('||shop.example^$removeparam=fbclid|gclid');
+  assert.equal(removeParamRule.action.type, 'redirect');
+  assert.deepEqual(removeParamRule.action.redirect.transform.queryTransform.removeParams, ['fbclid', 'gclid']);
+
+  const cspRule = dynamicRules.parseCustomNetworkRule("||untrusted.example^$csp=script-src 'self'");
+  assert.equal(cspRule.action.type, 'modifyHeaders');
+  assert.equal(cspRule.action.responseHeaders[0].header, 'content-security-policy');
+  assert.equal(cspRule.action.responseHeaders[0].operation, 'append');
+  assert.equal(cspRule.action.responseHeaders[0].value, "script-src 'self'");
+
+  const docAllowRule = dynamicRules.parseCustomNetworkRule('@@||partner.example^$document');
+  assert.equal(docAllowRule.action.type, 'allowAllRequests');
+  assert.equal(docAllowRule.priority, storage.RULE_PRIORITY.ALLOWLIST);
+
+  // External subscriptions must disallow unsafe redirect/csp modifiers
+  assert.equal(filterUtils.parseFilterModifiers('csp=default-src none', { allowUnsafe: false }), null);
+  assert.equal(filterUtils.parseFilterModifiers('removeparam=utm_source', { allowUnsafe: false }), null);
+
+  // 2. Chrome sync UTF-8 chunking roundtrip
+  const longRules = Array.from({ length: 220 }, (_, i) => `||ad-network-${i}.example^$script,3p`);
+  const syncSettings = storage.sanitizeSettings({
+    allowlistedDomains: ['work.example'],
+    customNetworkRules: longRules,
+    customCosmeticRules: { 'site.example': ['.banner-üñîçødé'] },
+    features: { autoSyncChrome: true, blockFloatingVideos: false },
+  });
+  const encoded = syncStore.encodeSyncChunks(syncSettings, [
+    { id: 'sub_de', name: 'EasyList Germany', url: 'https://easylist-downloads.adblockplus.org/easylistgermany.txt', enabled: true },
+  ]);
+  assert.ok(encoded[syncStore.SYNC_META_KEY].chunks >= 2);
+  for (let i = 0; i < encoded[syncStore.SYNC_META_KEY].chunks; i += 1) {
+    assert.ok(Buffer.byteLength(encoded[`${syncStore.SYNC_CHUNK_PREFIX}${i}`], 'utf8') <= 7500);
+  }
+  const decoded = syncStore.decodeSyncChunks(encoded);
+  assert.deepEqual(decoded.settings.customNetworkRules, longRules);
+  assert.deepEqual(decoded.settings.customCosmeticRules, { 'site.example': ['.banner-üñîçødé'] });
+  assert.equal(decoded.settings.features.blockFloatingVideos, false);
+  assert.equal(decoded.subscriptions[0].name, 'EasyList Germany');
+
+  // 3. Regional list recommendation & floating video flag
+  const deRec = regional.recommendRegionalPreset('de-DE', []);
+  assert.equal(deRec?.id, 'de');
+  assert.equal(regional.recommendRegionalPreset('en-US', []), null);
+  assert.equal(regional.recommendRegionalPreset('de-DE', [{ url: deRec.url }]), null);
+
+  const cosmeticDefault = cosmeticResolver.resolveCosmeticSelectorsForHost('example.com', {}, storage.sanitizeSettings({}), []);
+  assert.equal(cosmeticDefault.blockFloatingVideos, true);
+  const cosmeticDisabledVideo = cosmeticResolver.resolveCosmeticSelectorsForHost('example.com', {}, syncSettings, []);
+  assert.equal(cosmeticDisabledVideo.blockFloatingVideos, false);
+});
