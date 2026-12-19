@@ -10,6 +10,28 @@ const COSMETIC_SCRIPT_IDS = [
   'shadow-cosmetic-annoyances',
 ];
 
+export const TRACKING_QUERY_PARAMS = [
+  'utm_source',
+  'utm_medium',
+  'utm_campaign',
+  'utm_term',
+  'utm_content',
+  'utm_id',
+  'fbclid',
+  'gclid',
+  'dclid',
+  'gbraid',
+  'wbraid',
+  'msclkid',
+  'mc_cid',
+  'mc_eid',
+  'igshid',
+  'yclid',
+  '_hsenc',
+  '_hsmi',
+  'mkt_tok',
+];
+
 const ALL_RESOURCE_TYPES = [
   'main_frame',
   'sub_frame',
@@ -33,7 +55,8 @@ const SUBRESOURCE_TYPES = ALL_RESOURCE_TYPES.filter((t) => t !== 'main_frame');
 /**
  * Parses a single user-entered network rule line into a Chrome DNR rule
  * condition+action payload (without ID). Supports plain domains ("ads.foo.com"),
- * ABP domain rules ("||ads.foo.com^"), or URL filter patterns ("*://foo.com/ads/*").
+ * ABP domain rules ("||ads.foo.com^"), allow rules ("@@||ok.foo.com^"),
+ * or URL filter patterns ("*://foo.com/ads/*").
  */
 export function parseCustomNetworkRule(rawLine) {
   if (typeof rawLine !== 'string') return null;
@@ -47,7 +70,6 @@ export function parseCustomNetworkRule(rawLine) {
   const action = { type: isAllow ? 'allow' : 'block' };
   const priority = isAllow ? RULE_PRIORITY.ALLOWLIST : RULE_PRIORITY.USER_BLOCK;
 
-  // Check if input is a clean domain (either plain "ads.example.com" or "||ads.example.com^")
   const domainCandidate = body.startsWith('||') && body.endsWith('^') && !body.includes('/')
     ? body.slice(2, -1)
     : (!body.includes('/') && !body.includes('*') && !body.includes('^') ? body : null);
@@ -66,6 +88,10 @@ export function parseCustomNetworkRule(rawLine) {
     }
   }
 
+  if (!/^[\x20-\x7e]+$/.test(body)) {
+    return null;
+  }
+
   return {
     priority,
     action,
@@ -77,14 +103,41 @@ export function parseCustomNetworkRule(rawLine) {
 }
 
 /**
- * Builds the dynamic DNR rule array from current allowlist and custom rules.
+ * Builds the dynamic DNR rule array from tracking stripper, allowlist,
+ * custom user rules, and enabled runtime filter subscriptions.
  */
-export function buildDynamicRules(settings) {
+export function buildDynamicRules(settings, subscriptions = []) {
   if (!settings.enabledGlobal) {
     return [];
   }
 
   const rules = [];
+
+  if (settings.features?.stripTrackingParams !== false) {
+    const condition = {
+      urlFilter: '|http*',
+      resourceTypes: ['main_frame'],
+    };
+    if (settings.allowlistedDomains.length > 0) {
+      condition.excludedRequestDomains = settings.allowlistedDomains.slice(0, 4000);
+    }
+    rules.push({
+      id: DYNAMIC_ID_BASE.TRACKING_STRIPPER,
+      priority: RULE_PRIORITY.TRACKING_PARAM,
+      action: {
+        type: 'redirect',
+        redirect: {
+          transform: {
+            queryTransform: {
+              removeParams: TRACKING_QUERY_PARAMS,
+            },
+          },
+        },
+      },
+      condition,
+    });
+  }
+
   const allowlist = settings.allowlistedDomains.slice(0, 4000);
 
   allowlist.forEach((domain, idx) => {
@@ -109,7 +162,7 @@ export function buildDynamicRules(settings) {
     });
   });
 
-  const maxCustom = 15000;
+  const maxCustom = 9000;
   let customOffset = 0;
   for (const rawRule of settings.customNetworkRules) {
     if (customOffset >= maxCustom) break;
@@ -120,6 +173,21 @@ export function buildDynamicRules(settings) {
       ...parsed,
     });
     customOffset += 1;
+  }
+
+  const maxSubRules = 9000;
+  let subOffset = 0;
+  for (const sub of subscriptions) {
+    if (!sub?.enabled || !Array.isArray(sub.networkRules)) continue;
+    for (const rule of sub.networkRules) {
+      if (subOffset >= maxSubRules) break;
+      rules.push({
+        id: DYNAMIC_ID_BASE.SUBSCRIPTION + subOffset,
+        ...rule,
+      });
+      subOffset += 1;
+    }
+    if (subOffset >= maxSubRules) break;
   }
 
   return rules;
@@ -163,10 +231,10 @@ export async function syncEnabledStaticRulesets(settings) {
   });
 }
 
-export async function syncDynamicRules(settings) {
+export async function syncDynamicRules(settings, subscriptions = []) {
   const existing = await chrome.declarativeNetRequest.getDynamicRules();
   const removeRuleIds = existing.map((rule) => rule.id);
-  const addRules = buildDynamicRules(settings);
+  const addRules = buildDynamicRules(settings, subscriptions);
 
   await chrome.declarativeNetRequest.updateDynamicRules({
     removeRuleIds,
@@ -193,8 +261,6 @@ export async function syncCosmeticContentScripts(settings) {
   const toRegister = [];
 
   if (settings.enabledRulesets.ads) {
-    // Exclude generic bait CSS (e.g. .adsbox) on YouTube so DOM canary checks
-    // do not detect cosmetic stylesheets; YouTube uses its own rules instead.
     const adsExcludeMatches = [
       ...new Set([
         ...excludeMatches,
@@ -230,10 +296,10 @@ export async function syncCosmeticContentScripts(settings) {
   }
 }
 
-export async function syncAllRulesWithChrome(settings) {
+export async function syncAllRulesWithChrome(settings, subscriptions = []) {
   await Promise.all([
     syncEnabledStaticRulesets(settings),
-    syncDynamicRules(settings),
+    syncDynamicRules(settings, subscriptions),
     syncCosmeticContentScripts(settings),
   ]);
 }

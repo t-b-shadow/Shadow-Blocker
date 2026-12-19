@@ -14,13 +14,17 @@ import {
   isDomainInList,
   normalizeDomain,
   sanitizeSettings,
+  sanitizeStats,
+  sanitizeSubscriptions,
 } from '../src/background/storage.js';
 import {
+  TRACKING_QUERY_PARAMS,
   buildDynamicRules,
   buildExcludeMatchPatterns,
   parseCustomNetworkRule,
 } from '../src/background/dynamic-rules.js';
 import { resolveCosmeticSelectorsForHost } from '../src/background/cosmetic-resolver.js';
+import { compileCustomFilterList } from '../src/background/custom-list-compiler.js';
 
 const ROOT_DIR = path.resolve(import.meta.dirname, '..');
 
@@ -264,17 +268,59 @@ test('parseCustomNetworkRule & buildDynamicRules prioritize allowlists and user 
 
   const settings = sanitizeSettings({
     ...DEFAULT_SETTINGS,
+    features: { ...DEFAULT_SETTINGS.features, stripTrackingParams: true },
     allowlistedDomains: ['https://Site.Example/page'],
     customNetworkRules: ['tracker.bad', '!ignored'],
   });
-  const dynamic = buildDynamicRules(settings);
-  assert.equal(dynamic.length, 3);
-  assert.equal(dynamic[0].action.type, 'allowAllRequests');
-  assert.equal(dynamic[0].priority, 10000000);
-  assert.equal(dynamic[2].action.type, 'block');
-  assert.equal(dynamic[2].priority, 3000000);
+  const subRules = compileCustomFilterList([
+    '! comment',
+    '0.0.0.0 localhost',
+    '0.0.0.0 hosts-ad.example',
+    '||sub-tracker.example^$script,third-party',
+    '@@||safe-sub.example^',
+    '##.sub-generic-banner',
+    'news.example##.sub-site-ad',
+    'news.example#@#.parent-ad',
+  ].join('\n'));
 
-  const paused = buildDynamicRules({ ...settings, enabledGlobal: false });
+  assert.equal(subRules.networkRules.length, 3);
+  assert.deepEqual(subRules.cosmeticGeneric, ['.sub-generic-banner']);
+  assert.deepEqual(subRules.cosmeticDomains['news.example'].hide, ['.sub-site-ad']);
+  assert.deepEqual(subRules.cosmeticDomains['news.example'].exceptions, ['.parent-ad']);
+
+  const subs = sanitizeSubscriptions([
+    {
+      id: 'sub_1',
+      name: 'Test Sub',
+      url: 'https://example.com/list.txt',
+      enabled: true,
+      networkRules: subRules.networkRules,
+      cosmeticGeneric: subRules.cosmeticGeneric,
+      cosmeticDomains: subRules.cosmeticDomains,
+    },
+  ]);
+
+  const dynamic = buildDynamicRules(settings, subs);
+  assert.equal(dynamic.length, 7); // 1 tracking stripper + 2 allowlist + 1 custom + 3 sub
+  assert.equal(dynamic[0].id, 1);
+  assert.deepEqual(dynamic[0].action.redirect.transform.queryTransform.removeParams, TRACKING_QUERY_PARAMS);
+  assert.deepEqual(dynamic[0].condition.excludedRequestDomains, ['site.example']);
+  assert.equal(dynamic[1].action.type, 'allowAllRequests');
+  assert.equal(dynamic[1].priority, 10000000);
+  assert.equal(dynamic[3].action.type, 'block');
+  assert.equal(dynamic[3].priority, 3000000);
+  assert.equal(dynamic[4].id, 20000);
+
+  const ids = new Set(dynamic.map((r) => r.id));
+  assert.equal(ids.size, dynamic.length, 'Dynamic rule IDs must never collide');
+
+  const noStrip = buildDynamicRules(
+    sanitizeSettings({ ...settings, features: { stripTrackingParams: false } }),
+    [],
+  );
+  assert.equal(noStrip.some((r) => r.id === 1), false);
+
+  const paused = buildDynamicRules({ ...settings, enabledGlobal: false }, subs);
   assert.deepEqual(paused, []);
 
   assert.deepEqual(buildExcludeMatchPatterns(['example.com', 'localhost']), [
@@ -284,7 +330,7 @@ test('parseCustomNetworkRule & buildDynamicRules prioritize allowlists and user 
   ]);
 });
 
-test('resolveCosmeticSelectorsForHost respects hierarchy, exceptions, allowlist, and custom rules', () => {
+test('resolveCosmeticSelectorsForHost respects hierarchy, exceptions, allowlist, custom rules, and subscriptions', () => {
   const index = {
     conditionalGeneric: {
       ads: [{ selector: '.contested-ad', excludedDomains: ['safe.example.com'] }],
@@ -298,24 +344,49 @@ test('resolveCosmeticSelectorsForHost respects hierarchy, exceptions, allowlist,
 
   const settings = sanitizeSettings({
     ...DEFAULT_SETTINGS,
+    features: { youtubeShield: true, youtubeAutoSkip: false, unlockCookieScroll: false },
     allowlistedDomains: ['paused.org'],
     customCosmeticRules: {
       'safe.example.com': ['.user-hidden'],
     },
   });
 
-  const subRes = resolveCosmeticSelectorsForHost('sub.example.com', index, settings);
+  const subs = [
+    {
+      enabled: true,
+      cosmeticGeneric: ['.sub-generic'],
+      cosmeticDomains: {
+        'sub.example.com': { hide: ['.sub-domain-hide'], exceptions: ['.contested-ad'] },
+      },
+    },
+  ];
+
+  const subRes = resolveCosmeticSelectorsForHost('sub.example.com', index, settings, subs);
   assert.equal(subRes.active, true);
+  assert.equal(subRes.youtubeShield, true);
+  assert.equal(subRes.youtubeAutoSkip, false);
+  assert.equal(subRes.unlockCookieScroll, false);
   assert.ok(subRes.selectors.includes('.sub-ad'));
+  assert.ok(subRes.selectors.includes('.sub-generic'));
+  assert.ok(subRes.selectors.includes('.sub-domain-hide'));
   assert.ok(!subRes.selectors.includes('.parent-ad'));
-  assert.ok(subRes.selectors.includes('.contested-ad'));
+  assert.ok(!subRes.selectors.includes('.contested-ad'));
   assert.ok(subRes.selectors.includes('.cookie-overlay'));
 
   const safeRes = resolveCosmeticSelectorsForHost('safe.example.com', index, settings);
   assert.ok(!safeRes.selectors.includes('.contested-ad'));
   assert.ok(safeRes.selectors.includes('.user-hidden'));
 
-  const pausedRes = resolveCosmeticSelectorsForHost('app.paused.org', index, settings);
+  const pausedRes = resolveCosmeticSelectorsForHost('app.paused.org', index, settings, subs);
   assert.equal(pausedRes.active, false);
   assert.deepEqual(pausedRes.selectors, []);
+
+  const stats = sanitizeStats({
+    totalBlocked: 42,
+    byRuleset: { ads: 30, privacy: 12 },
+    topDomains: { 'doubleclick.net': 25, 'tracker.io': 17 },
+  });
+  assert.equal(stats.totalBlocked, 42);
+  assert.equal(stats.byRuleset.ads, 30);
+  assert.equal(stats.topDomains['doubleclick.net'], 25);
 });

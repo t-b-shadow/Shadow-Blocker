@@ -4,12 +4,24 @@ export const RULE_PRIORITY = {
   ALLOWLIST: 10000000,
   USER_BLOCK: 3000000,
   REDIRECT: 2000000,
+  TRACKING_PARAM: 1500000,
+  SUBSCRIPTION: 500000,
 };
 
 export const DYNAMIC_ID_BASE = {
+  TRACKING_STRIPPER: 1,
   ALLOWLIST_MAIN: 100,
   ALLOWLIST_INITIATOR: 5000,
   USER_BLOCK: 10000,
+  SUBSCRIPTION: 20000,
+};
+
+export const DEFAULT_FEATURES = {
+  stripTrackingParams: true,
+  youtubeShield: true,
+  youtubeAutoSkip: true,
+  unlockCookieScroll: true,
+  showBadgeCount: true,
 };
 
 export const DEFAULT_SETTINGS = {
@@ -19,12 +31,27 @@ export const DEFAULT_SETTINGS = {
     privacy: true,
     annoyances: true,
   },
+  features: { ...DEFAULT_FEATURES },
   allowlistedDomains: [],
   customNetworkRules: [],
   customCosmeticRules: {},
 };
 
+export const DEFAULT_STATS = {
+  totalBlocked: 0,
+  byRuleset: {
+    ads: 0,
+    privacy: 0,
+    annoyances: 0,
+    redirects: 0,
+    dynamic: 0,
+  },
+  topDomains: {},
+};
+
 const STORAGE_KEY = 'shadowBlockerSettings';
+const SUBSCRIPTIONS_KEY = 'shadowBlockerSubscriptions';
+const STATS_KEY = 'shadowBlockerStats';
 
 /**
  * Extracts and normalizes a lowercase hostname from a raw domain or URL input.
@@ -87,6 +114,14 @@ export function sanitizeSettings(raw) {
     annoyances: input.enabledRulesets?.annoyances !== false,
   };
 
+  const features = {
+    stripTrackingParams: input.features?.stripTrackingParams !== false,
+    youtubeShield: input.features?.youtubeShield !== false,
+    youtubeAutoSkip: input.features?.youtubeAutoSkip !== false,
+    unlockCookieScroll: input.features?.unlockCookieScroll !== false,
+    showBadgeCount: input.features?.showBadgeCount !== false,
+  };
+
   const allowlistedDomains = [...new Set(
     (Array.isArray(input.allowlistedDomains) ? input.allowlistedDomains : [])
       .map(normalizeDomain)
@@ -116,9 +151,69 @@ export function sanitizeSettings(raw) {
   return {
     enabledGlobal: input.enabledGlobal !== false,
     enabledRulesets,
+    features,
     allowlistedDomains,
     customNetworkRules,
     customCosmeticRules,
+  };
+}
+
+export function sanitizeSubscriptions(raw) {
+  if (!Array.isArray(raw)) return [];
+  const seenUrls = new Set();
+  const list = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const rawUrl = typeof item.url === 'string' ? item.url.trim() : '';
+    let parsedUrl;
+    try {
+      parsedUrl = new URL(rawUrl);
+    } catch {
+      continue;
+    }
+    if (!['https:', 'http:'].includes(parsedUrl.protocol)) continue;
+    const url = parsedUrl.toString();
+    if (seenUrls.has(url)) continue;
+    seenUrls.add(url);
+
+    list.push({
+      id: typeof item.id === 'string' && item.id ? item.id : `sub_${list.length + 1}`,
+      name: (typeof item.name === 'string' && item.name.trim()) || parsedUrl.hostname,
+      url,
+      enabled: item.enabled !== false,
+      lastUpdated: typeof item.lastUpdated === 'string' ? item.lastUpdated : null,
+      error: typeof item.error === 'string' ? item.error : null,
+      networkRules: Array.isArray(item.networkRules) ? item.networkRules : [],
+      cosmeticGeneric: Array.isArray(item.cosmeticGeneric) ? item.cosmeticGeneric : [],
+      cosmeticDomains: item.cosmeticDomains && typeof item.cosmeticDomains === 'object' ? item.cosmeticDomains : {},
+    });
+  }
+  return list;
+}
+
+export function sanitizeStats(raw) {
+  const input = raw && typeof raw === 'object' ? raw : {};
+  const byRuleset = {
+    ads: Number(input.byRuleset?.ads) || 0,
+    privacy: Number(input.byRuleset?.privacy) || 0,
+    annoyances: Number(input.byRuleset?.annoyances) || 0,
+    redirects: Number(input.byRuleset?.redirects) || 0,
+    dynamic: Number(input.byRuleset?.dynamic) || 0,
+  };
+  const topDomains = {};
+  if (input.topDomains && typeof input.topDomains === 'object') {
+    const sorted = Object.entries(input.topDomains)
+      .filter(([k, v]) => typeof k === 'string' && Number.isFinite(v) && v > 0)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 40);
+    for (const [k, v] of sorted) {
+      topDomains[k] = v;
+    }
+  }
+  return {
+    totalBlocked: Number(input.totalBlocked) || 0,
+    byRuleset,
+    topDomains,
   };
 }
 
@@ -137,4 +232,30 @@ export async function updateSettings(updater) {
   const current = await getSettings();
   const updated = await updater(current);
   return saveSettings(updated);
+}
+
+export async function getSubscriptions() {
+  const stored = await chrome.storage.local.get(SUBSCRIPTIONS_KEY);
+  return sanitizeSubscriptions(stored[SUBSCRIPTIONS_KEY]);
+}
+
+export async function saveSubscriptions(subs) {
+  const sanitized = sanitizeSubscriptions(subs);
+  await chrome.storage.local.set({ [SUBSCRIPTIONS_KEY]: sanitized });
+  return sanitized;
+}
+
+export async function getStats() {
+  const stored = await chrome.storage.local.get(STATS_KEY);
+  return sanitizeStats(stored[STATS_KEY]);
+}
+
+export async function saveStats(stats) {
+  const sanitized = sanitizeStats(stats);
+  await chrome.storage.local.set({ [STATS_KEY]: sanitized });
+  return sanitized;
+}
+
+export async function resetStats() {
+  return saveStats(DEFAULT_STATS);
 }

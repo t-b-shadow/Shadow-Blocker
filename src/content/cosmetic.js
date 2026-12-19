@@ -78,7 +78,7 @@
         attachStyle(STYLE_ID, buildHideCss(response.selectors));
       }
 
-      if (response.annoyancesEnabled) {
+      if (response.unlockCookieScroll) {
         if (document.readyState === 'loading') {
           document.addEventListener('DOMContentLoaded', () => {
             setTimeout(unlockScrollIfHiddenCookieWall, 350);

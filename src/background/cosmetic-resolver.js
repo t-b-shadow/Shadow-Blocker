@@ -1,20 +1,43 @@
 import {
+  DEFAULT_FEATURES,
   getDomainHierarchy,
   isDomainInList,
   normalizeDomain,
 } from './storage.js';
 
 /**
- * Resolves active cosmetic CSS selectors for a hostname given the compiled
- * domain index and current user settings.
+ * Resolves active cosmetic CSS selectors and feature flags for a hostname
+ * given the compiled domain index, active subscriptions, and current settings.
  */
-export function resolveCosmeticSelectorsForHost(hostname, cosmeticIndex, settings) {
+export function resolveCosmeticSelectorsForHost(
+  hostname,
+  cosmeticIndex,
+  settings,
+  subscriptions = [],
+) {
+  const features = settings.features ?? DEFAULT_FEATURES;
   const host = normalizeDomain(hostname);
   if (!host || !settings.enabledGlobal) {
-    return { active: false, selectors: [], adsEnabled: false, annoyancesEnabled: false };
+    return {
+      active: false,
+      selectors: [],
+      adsEnabled: false,
+      annoyancesEnabled: false,
+      youtubeShield: false,
+      youtubeAutoSkip: false,
+      unlockCookieScroll: false,
+    };
   }
   if (isDomainInList(host, settings.allowlistedDomains)) {
-    return { active: false, selectors: [], adsEnabled: false, annoyancesEnabled: false };
+    return {
+      active: false,
+      selectors: [],
+      adsEnabled: false,
+      annoyancesEnabled: false,
+      youtubeShield: false,
+      youtubeAutoSkip: false,
+      unlockCookieScroll: false,
+    };
   }
 
   const hierarchy = getDomainHierarchy(host);
@@ -56,6 +79,24 @@ export function resolveCosmeticSelectorsForHost(hostname, cosmeticIndex, setting
     }
   }
 
+  // Merge active custom filter list subscriptions
+  for (const sub of subscriptions) {
+    if (!sub?.enabled) continue;
+    for (const sel of sub.cosmeticGeneric ?? []) {
+      selectors.add(sel);
+    }
+    for (const candidate of hierarchy) {
+      const subEntry = sub.cosmeticDomains?.[candidate];
+      if (!subEntry) continue;
+      for (const ex of subEntry.exceptions ?? []) {
+        exceptions.add(ex);
+      }
+      for (const sel of subEntry.hide ?? []) {
+        selectors.add(sel);
+      }
+    }
+  }
+
   for (const ex of exceptions) {
     selectors.delete(ex);
   }
@@ -71,6 +112,9 @@ export function resolveCosmeticSelectorsForHost(hostname, cosmeticIndex, setting
     active: true,
     adsEnabled: Boolean(settings.enabledRulesets.ads),
     annoyancesEnabled: Boolean(settings.enabledRulesets.annoyances),
+    youtubeShield: Boolean(settings.enabledRulesets.ads && features.youtubeShield !== false),
+    youtubeAutoSkip: Boolean(settings.enabledRulesets.ads && features.youtubeAutoSkip !== false),
+    unlockCookieScroll: Boolean(settings.enabledRulesets.annoyances && features.unlockCookieScroll !== false),
     selectors: [...selectors],
   };
 }

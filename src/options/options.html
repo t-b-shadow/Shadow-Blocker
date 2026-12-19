@@ -3,78 +3,341 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Shadow Blocker — Options &amp; Diagnostics</title>
+  <title>Shadow Blocker — Settings &amp; Dashboard</title>
   <link rel="stylesheet" href="options.css" />
 </head>
 <body>
-  <main class="page">
-    <header class="header">
+  <div class="shell">
+    <aside class="sidebar">
       <div class="brand">
         <img src="../../icons/icon48.png" alt="Shadow Blocker" />
         <div>
-          <h1>Shadow Blocker Settings</h1>
-          <p class="muted">Manifest V3 Developer Mode Configuration &amp; Rule Diagnostics</p>
+          <div class="brand-name">Shadow Blocker</div>
+          <div class="brand-sub">MV3 Developer Mode</div>
         </div>
       </div>
-      <span id="save-status" class="status-pill" hidden>Saved</span>
-    </header>
 
-    <section class="grid">
-      <div class="card">
-        <h2>MV3 Rule Quotas &amp; Build Info</h2>
-        <div id="quotas-grid" class="quotas-grid"></div>
-      </div>
-
-      <div class="card">
-        <h2>Developer URL Match Tester</h2>
-        <p class="muted">Calls <code>chrome.declarativeNetRequest.testMatchOutcome()</code> against live rules.</p>
-        <div class="form-stack">
-          <input id="test-url" type="url" placeholder="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js" />
-          <div class="row">
-            <select id="test-type">
-              <option value="script">script</option>
-              <option value="image">image</option>
-              <option value="xmlhttprequest">xmlhttprequest</option>
-              <option value="sub_frame">sub_frame</option>
-              <option value="main_frame">main_frame</option>
-              <option value="stylesheet">stylesheet</option>
-              <option value="media">media</option>
-            </select>
-            <input id="test-initiator" type="url" placeholder="Initiator (e.g. https://example.com)" />
-            <button id="test-run-btn" class="btn btn-primary">Test URL</button>
+      <div class="global-status-card">
+        <div class="global-status-meta">
+          <span id="global-dot" class="status-dot is-active"></span>
+          <div>
+            <div id="global-status-label" class="status-title">Protection Active</div>
+            <div id="sidebar-rule-total" class="status-sub">Loading rules...</div>
           </div>
-          <pre id="test-output" class="code-out">Enter a URL above and click Test URL.</pre>
         </div>
-      </div>
-    </section>
-
-    <section class="grid">
-      <div class="card">
-        <h2>Allowlisted Sites (Paused Domains)</h2>
-        <p class="muted">All network blocking and cosmetic hiding are paused on these domains.</p>
-        <div class="row">
-          <input id="allowlist-input" type="text" placeholder="example.com" />
-          <button id="allowlist-add-btn" class="btn btn-secondary">Add Domain</button>
-        </div>
-        <ul id="allowlist-items" class="item-list"></ul>
+        <label class="switch" title="Master Global Protection">
+          <input type="checkbox" id="opt-global-toggle" />
+          <span class="slider"></span>
+        </label>
       </div>
 
-      <div class="card">
-        <h2>Custom Network Rules</h2>
-        <p class="muted">One rule per line: <code>ads.example.com</code>, <code>||tracker.net^</code>, or <code>@@||allowed.com^</code>.</p>
-        <textarea id="custom-network-text" rows="8" placeholder="||doubleclick.net^&#10;bad-tracker.example&#10;@@||safe-partner.example^"></textarea>
-        <div class="row-end">
-          <button id="save-network-btn" class="btn btn-primary">Save Network Rules</button>
-        </div>
-      </div>
-    </section>
+      <nav class="nav" aria-label="Settings Sections">
+        <button class="nav-btn is-active" data-tab="overview">
+          <span class="nav-icon">&#9673;</span>
+          <span>Overview &amp; Shields</span>
+        </button>
+        <button class="nav-btn" data-tab="lists">
+          <span class="nav-icon">&#9776;</span>
+          <span>Filter Lists</span>
+        </button>
+        <button class="nav-btn" data-tab="rules">
+          <span class="nav-icon">&#9998;</span>
+          <span>Allowlist &amp; Rules</span>
+        </button>
+        <button class="nav-btn" data-tab="diagnostics">
+          <span class="nav-icon">&#9881;</span>
+          <span>Diagnostics &amp; Backup</span>
+        </button>
+      </nav>
 
-    <section class="card">
-      <h2>Custom Cosmetic Rules (Element Picker)</h2>
-      <p class="muted">CSS selectors saved per domain using the interactive Element Picker.</p>
-      <div id="cosmetic-list" class="cosmetic-list"></div>
-    </section>
-  </main>
+      <div class="sidebar-footer">
+        <div class="muted-xs">All rules run locally in Chrome's C++ DNR engine. Zero telemetry.</div>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="page-header">
+        <div>
+          <h1 id="page-title">Overview &amp; Shields</h1>
+          <p id="page-subtitle" class="muted">Real-time protection switches, privacy shields, and blocked traffic analytics.</p>
+        </div>
+        <span id="save-status" class="toast" hidden>Saved</span>
+      </header>
+
+      <!-- TAB 1: OVERVIEW & SHIELDS -->
+      <section class="tab-panel" data-panel="overview">
+        <div class="kpi-grid">
+          <div class="kpi-card">
+            <div class="kpi-label">Lifetime Blocked</div>
+            <div id="kpi-total-blocked" class="kpi-value">0</div>
+            <button id="reset-stats-btn" class="btn-inline">Reset counter</button>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Static Filter Rules</div>
+            <div id="kpi-static-rules" class="kpi-value">0</div>
+            <div id="kpi-static-sets" class="kpi-sub">4 rulesets</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Dynamic Rules Used</div>
+            <div id="kpi-dynamic-rules" class="kpi-value">0</div>
+            <div class="kpi-sub">of 30,000 Chrome limit</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Paused Sites</div>
+            <div id="kpi-allowlist-count" class="kpi-value">0</div>
+            <div class="kpi-sub">Allowlisted domains</div>
+          </div>
+        </div>
+
+        <div class="two-col">
+          <div class="card">
+            <h2>Core Protection Layers</h2>
+            <p class="muted">Toggle compiled static DNR rulesets and cosmetic stylesheets.</p>
+            <div class="toggle-list">
+              <div class="toggle-row">
+                <div>
+                  <div class="toggle-title">Ads &amp; Banners</div>
+                  <div class="toggle-desc">EasyList + Peter Lowe display &amp; video ad rules</div>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" data-ruleset="ads" />
+                  <span class="slider"></span>
+                </label>
+              </div>
+              <div class="toggle-row">
+                <div>
+                  <div class="toggle-title">Trackers &amp; Privacy</div>
+                  <div class="toggle-desc">EasyPrivacy telemetry, beacons &amp; fingerprinting blocks</div>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" data-ruleset="privacy" />
+                  <span class="slider"></span>
+                </label>
+              </div>
+              <div class="toggle-row">
+                <div>
+                  <div class="toggle-title">Cookie Banners &amp; Annoyances</div>
+                  <div class="toggle-desc">Consent modals, survey overlays &amp; notification prompts</div>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" data-ruleset="annoyances" />
+                  <span class="slider"></span>
+                </label>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <h2>Advanced Privacy &amp; YouTube Shields</h2>
+            <p class="muted">Fine-tune stealth defenses, URL sanitizers, and UI behavior.</p>
+            <div class="toggle-list">
+              <div class="toggle-row">
+                <div>
+                  <div class="toggle-title">Strip Tracking URL Parameters</div>
+                  <div class="toggle-desc">Removes <code>utm_*</code>, <code>fbclid</code>, <code>gclid</code>, <code>mc_eid</code> on navigation</div>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" data-feature="stripTrackingParams" />
+                  <span class="slider"></span>
+                </label>
+              </div>
+              <div class="toggle-row">
+                <div>
+                  <div class="toggle-title">YouTube Stealth Ad Shield</div>
+                  <div class="toggle-desc">Prunes player/feed ad JSON &amp; masks adblock detection</div>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" data-feature="youtubeShield" />
+                  <span class="slider"></span>
+                </label>
+              </div>
+              <div class="toggle-row">
+                <div>
+                  <div class="toggle-title">YouTube Auto-Skip Fallback</div>
+                  <div class="toggle-desc">Mutes, advances &amp; clicks Skip if an ad enters the player</div>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" data-feature="youtubeAutoSkip" />
+                  <span class="slider"></span>
+                </label>
+              </div>
+              <div class="toggle-row">
+                <div>
+                  <div class="toggle-title">Cookie Scroll-Lock Recovery</div>
+                  <div class="toggle-desc">Restores page scroll when a hidden cookie modal locks body</div>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" data-feature="unlockCookieScroll" />
+                  <span class="slider"></span>
+                </label>
+              </div>
+              <div class="toggle-row">
+                <div>
+                  <div class="toggle-title">Toolbar Blocked Count Badge</div>
+                  <div class="toggle-desc">Displays per-tab blocked request counts on the icon</div>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" data-feature="showBadgeCount" />
+                  <span class="slider"></span>
+                </label>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="two-col">
+          <div class="card">
+            <h2>Blocked Traffic by Layer</h2>
+            <p class="muted">Cumulative rule hits captured in Developer Mode across sessions.</p>
+            <div id="stats-breakdown" class="breakdown-list"></div>
+          </div>
+          <div class="card">
+            <h2>Top Blocked Domains</h2>
+            <p class="muted">Most frequently intercepted ad &amp; tracker hostnames.</p>
+            <div id="top-domains-list" class="top-domains"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 2: FILTER LISTS -->
+      <section class="tab-panel" data-panel="lists" hidden>
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2>Built-In Compiled Rulesets</h2>
+              <p class="muted">Pre-compiled into Chrome DNR JSON &amp; cosmetic maps via <code>npm run update-rules</code>.</p>
+            </div>
+            <span id="meta-generated-at" class="badge-muted">—</span>
+          </div>
+          <div id="builtin-lists-grid" class="builtin-grid"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2>Custom Filter List Subscriptions</h2>
+              <p class="muted">Subscribe to external Adblock <code>.txt</code> or hosts-format URLs compiled dynamically in Chrome.</p>
+            </div>
+            <button id="refresh-all-subs-btn" class="btn btn-secondary">Update All Lists</button>
+          </div>
+
+          <div class="sub-form">
+            <input id="sub-name-input" type="text" placeholder="List Name (e.g. Fanboy Social)" />
+            <input id="sub-url-input" type="url" placeholder="https://easylist.to/easylist/fanboy-social.txt" />
+            <button id="sub-add-btn" class="btn btn-primary">Add &amp; Compile</button>
+          </div>
+
+          <div class="preset-row">
+            <span class="muted-xs">Quick presets:</span>
+            <button class="chip-btn" data-preset-name="Fanboy Social" data-preset-url="https://easylist.to/easylist/fanboy-social.txt">+ Fanboy Social</button>
+            <button class="chip-btn" data-preset-name="Fanboy Annoyance" data-preset-url="https://easylist.to/easylist/fanboy-annoyance.txt">+ Fanboy Annoyance</button>
+            <button class="chip-btn" data-preset-name="Dan Pollock Hosts" data-preset-url="https://someonewhocares.org/hosts/zero/hosts">+ Dan Pollock Hosts</button>
+          </div>
+
+          <div id="subscriptions-list" class="subs-list"></div>
+        </div>
+      </section>
+
+      <!-- TAB 3: ALLOWLIST & CUSTOM RULES -->
+      <section class="tab-panel" data-panel="rules" hidden>
+        <div class="two-col">
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h2>Allowlisted Sites (Paused)</h2>
+                <p class="muted">All blocking, query stripping, and cosmetic hiding are skipped on these domains.</p>
+              </div>
+              <button id="allowlist-clear-btn" class="btn btn-danger">Clear All</button>
+            </div>
+            <div class="row">
+              <input id="allowlist-input" type="text" placeholder="example.com" />
+              <button id="allowlist-add-btn" class="btn btn-primary">Add Domain</button>
+            </div>
+            <input id="allowlist-search" type="search" class="search-input" placeholder="Filter paused domains..." />
+            <ul id="allowlist-items" class="item-list"></ul>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h2>Custom Network Rules</h2>
+                <p class="muted">Supports domains, <code>||domain^</code>, <code>@@||allow^</code>, and URL filters.</p>
+              </div>
+              <span id="network-validation-pill" class="badge-muted">0 valid rules</span>
+            </div>
+            <textarea id="custom-network-text" rows="10" placeholder="||doubleclick.net^&#10;bad-tracker.example&#10;@@||safe-partner.example^&#10;*://cdn.example.com/ads/*"></textarea>
+            <div class="row-between">
+              <span class="muted-xs">Lines starting with <code>!</code> or <code>#</code> are treated as comments.</span>
+              <button id="save-network-btn" class="btn btn-primary">Save Network Rules</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2>Custom Cosmetic Rules</h2>
+              <p class="muted">CSS selectors applied per domain (added manually here or via Element Picker).</p>
+            </div>
+            <input id="cosmetic-search" type="search" class="search-input compact" placeholder="Filter by domain or selector..." />
+          </div>
+
+          <div class="sub-form">
+            <input id="cosmetic-domain-input" type="text" placeholder="Domain (e.g. example.com)" />
+            <input id="cosmetic-selector-input" type="text" placeholder="CSS selector (e.g. .promo-banner, #ad-modal)" />
+            <button id="cosmetic-add-btn" class="btn btn-primary">Add Cosmetic Rule</button>
+          </div>
+
+          <div id="cosmetic-list" class="cosmetic-list"></div>
+        </div>
+      </section>
+
+      <!-- TAB 4: DIAGNOSTICS & BACKUP -->
+      <section class="tab-panel" data-panel="diagnostics" hidden>
+        <div class="card">
+          <h2>Chrome MV3 Rule Quotas</h2>
+          <p class="muted">Live capacity reported by <code>chrome.declarativeNetRequest</code>.</p>
+          <div id="quotas-grid" class="quotas-bars"></div>
+        </div>
+
+        <div class="card">
+          <h2>Developer URL Match Tester</h2>
+          <p class="muted">Calls <code>chrome.declarativeNetRequest.testMatchOutcome()</code> against all active static &amp; dynamic rules.</p>
+          <div class="form-stack">
+            <input id="test-url" type="url" placeholder="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js" />
+            <div class="row">
+              <select id="test-type">
+                <option value="script">script</option>
+                <option value="image">image</option>
+                <option value="xmlhttprequest">xmlhttprequest</option>
+                <option value="sub_frame">sub_frame</option>
+                <option value="main_frame">main_frame</option>
+                <option value="stylesheet">stylesheet</option>
+                <option value="media">media</option>
+                <option value="ping">ping</option>
+              </select>
+              <input id="test-initiator" type="url" placeholder="Initiator (e.g. https://www.youtube.com)" />
+              <button id="test-run-btn" class="btn btn-primary">Test URL</button>
+            </div>
+            <pre id="test-output" class="code-out">Enter a URL above and click Test URL.</pre>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>Backup, Restore &amp; Reset</h2>
+          <p class="muted">Export your settings, shields, allowlist, custom rules, and subscriptions as portable JSON.</p>
+          <div class="backup-actions">
+            <button id="export-backup-btn" class="btn btn-secondary">Export Backup (.json)</button>
+            <label class="btn btn-secondary file-label">
+              Import Backup (.json)
+              <input id="import-backup-input" type="file" accept="application/json,.json" hidden />
+            </label>
+            <button id="reset-all-btn" class="btn btn-danger">Reset All Settings</button>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
   <script type="module" src="options.js"></script>
 </body>
 </html>

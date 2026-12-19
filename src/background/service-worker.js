@@ -1,9 +1,16 @@
 import {
+  DEFAULT_SETTINGS,
   getDomainHierarchy,
   getSettings,
+  getStats,
+  getSubscriptions,
   isDomainInList,
   normalizeDomain,
+  resetStats,
   saveSettings,
+  saveStats,
+  saveSubscriptions,
+  sanitizeSubscriptions,
   updateSettings,
 } from './storage.js';
 import {
@@ -11,11 +18,66 @@ import {
   syncAllRulesWithChrome,
 } from './dynamic-rules.js';
 import { resolveCosmeticSelectorsForHost } from './cosmetic-resolver.js';
+import { compileCustomFilterList } from './custom-list-compiler.js';
 
 const MAX_TAB_LOGS = 120;
 const tabMatchedLogs = new Map(); // tabId -> Array<MatchedEntry>
 let cachedCosmeticIndex = null;
 let cachedMeta = null;
+
+// Throttled stats delta aggregator
+let pendingStatsTotal = 0;
+const pendingRulesetDeltas = { ads: 0, privacy: 0, annoyances: 0, redirects: 0, dynamic: 0 };
+const pendingDomainDeltas = new Map();
+let statsFlushTimer = null;
+
+async function flushStats() {
+  statsFlushTimer = null;
+  if (pendingStatsTotal === 0) return;
+
+  const deltaTotal = pendingStatsTotal;
+  const rulesetCopy = { ...pendingRulesetDeltas };
+  const domainEntries = [...pendingDomainDeltas.entries()];
+
+  pendingStatsTotal = 0;
+  for (const k of Object.keys(pendingRulesetDeltas)) pendingRulesetDeltas[k] = 0;
+  pendingDomainDeltas.clear();
+
+  const current = await getStats();
+  current.totalBlocked += deltaTotal;
+  for (const [k, v] of Object.entries(rulesetCopy)) {
+    if (v > 0 && k in current.byRuleset) {
+      current.byRuleset[k] += v;
+    }
+  }
+  for (const [host, count] of domainEntries) {
+    current.topDomains[host] = (current.topDomains[host] || 0) + count;
+  }
+  await saveStats(current);
+}
+
+function recordMatchForStats(rulesetId, rawUrl) {
+  pendingStatsTotal += 1;
+  const bucket = ['ads', 'privacy', 'annoyances', 'redirects'].includes(rulesetId)
+    ? rulesetId
+    : 'dynamic';
+  pendingRulesetDeltas[bucket] += 1;
+
+  try {
+    const host = normalizeDomain(new URL(rawUrl).hostname);
+    if (host) {
+      pendingDomainDeltas.set(host, (pendingDomainDeltas.get(host) || 0) + 1);
+    }
+  } catch {
+    // Ignore non-HTTP URLs
+  }
+
+  if (!statsFlushTimer) {
+    statsFlushTimer = setTimeout(() => {
+      void flushStats();
+    }, 2000);
+  }
+}
 
 async function loadCosmeticIndex() {
   if (cachedCosmeticIndex) return cachedCosmeticIndex;
@@ -44,15 +106,16 @@ async function loadMeta() {
 
 async function configureBadge(settings) {
   try {
+    const showBadge = Boolean(settings.enabledGlobal && settings.features?.showBadgeCount !== false);
     await chrome.declarativeNetRequest.setExtensionActionOptions({
-      displayActionCountAsBadgeText: Boolean(settings.enabledGlobal),
+      displayActionCountAsBadgeText: showBadge,
     });
     await chrome.action.setBadgeBackgroundColor({
       color: settings.enabledGlobal ? '#4f46e5' : '#64748b',
     });
     if (!settings.enabledGlobal) {
       await chrome.action.setBadgeText({ text: 'OFF' });
-    } else {
+    } else if (!showBadge) {
       await chrome.action.setBadgeText({ text: '' });
     }
   } catch (err) {
@@ -61,8 +124,8 @@ async function configureBadge(settings) {
 }
 
 async function initializeExtension() {
-  const settings = await getSettings();
-  await syncAllRulesWithChrome(settings);
+  const [settings, subscriptions] = await Promise.all([getSettings(), getSubscriptions()]);
+  await syncAllRulesWithChrome(settings, subscriptions);
   await configureBadge(settings);
 }
 
@@ -74,9 +137,13 @@ chrome.runtime.onStartup.addListener(() => {
   void initializeExtension();
 });
 
-// Developer-Mode telemetry via declarativeNetRequestFeedback
 if (chrome.declarativeNetRequest?.onRuleMatchedDebug) {
   chrome.declarativeNetRequest.onRuleMatchedDebug.addListener((info) => {
+    const rulesetId = info.rule?.rulesetId || 'dynamic';
+    if (info.request?.url) {
+      recordMatchForStats(rulesetId, info.request.url);
+    }
+
     const tabId = info.request?.tabId;
     if (typeof tabId !== 'number' || tabId < 0) return;
 
@@ -86,7 +153,7 @@ if (chrome.declarativeNetRequest?.onRuleMatchedDebug) {
       url: info.request.url,
       type: info.request.type,
       ruleId: info.rule.ruleId,
-      rulesetId: info.rule.rulesetId,
+      rulesetId,
     });
     if (list.length > MAX_TAB_LOGS) {
       list.length = MAX_TAB_LOGS;
@@ -129,12 +196,81 @@ async function getMatchedCountForTab(tabId) {
   }
 }
 
+async function fetchSubscriptionText(url, timeoutMs = 15000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, { signal: controller.signal });
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status} ${res.statusText}`);
+    }
+    return await res.text();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function summarizeSubscriptions(subs) {
+  return subs.map((sub) => ({
+    id: sub.id,
+    name: sub.name,
+    url: sub.url,
+    enabled: sub.enabled,
+    lastUpdated: sub.lastUpdated,
+    error: sub.error,
+    networkCount: sub.networkRules?.length ?? 0,
+    cosmeticCount:
+      (sub.cosmeticGeneric?.length ?? 0) +
+      Object.values(sub.cosmeticDomains ?? {}).reduce((sum, e) => sum + (e.hide?.length ?? 0), 0),
+  }));
+}
+
+async function buildOptionsPayload() {
+  await flushStats();
+  const [
+    settings,
+    subscriptions,
+    stats,
+    meta,
+    availableStaticRules,
+    dynamicRules,
+    enabledRulesets,
+  ] = await Promise.all([
+    getSettings(),
+    getSubscriptions(),
+    getStats(),
+    loadMeta(),
+    chrome.declarativeNetRequest.getAvailableStaticRuleCount(),
+    chrome.declarativeNetRequest.getDynamicRules(),
+    chrome.declarativeNetRequest.getEnabledRulesets(),
+  ]);
+
+  return {
+    settings,
+    subscriptions: summarizeSubscriptions(subscriptions),
+    stats,
+    meta,
+    quotas: {
+      availableStaticRules,
+      dynamicRulesCount: dynamicRules.length,
+      maxDynamicRules: chrome.declarativeNetRequest.MAX_NUMBER_OF_DYNAMIC_RULES ?? 30000,
+      maxUnsafeDynamicRules: chrome.declarativeNetRequest.MAX_NUMBER_OF_UNSAFE_DYNAMIC_RULES ?? 5000,
+      guaranteedStaticRules: chrome.declarativeNetRequest.GUARANTEED_MINIMUM_STATIC_RULES ?? 30000,
+      enabledRulesets,
+    },
+  };
+}
+
 async function handleMessage(message, sender) {
   switch (message?.type) {
     case 'GET_COSMETIC_RULES': {
       const hostname = message.hostname || (sender.url ? new URL(sender.url).hostname : null);
-      const [settings, cosmeticIndex] = await Promise.all([getSettings(), loadCosmeticIndex()]);
-      return resolveCosmeticSelectorsForHost(hostname, cosmeticIndex, settings);
+      const [settings, cosmeticIndex, subscriptions] = await Promise.all([
+        getSettings(),
+        loadCosmeticIndex(),
+        getSubscriptions(),
+      ]);
+      return resolveCosmeticSelectorsForHost(hostname, cosmeticIndex, settings, subscriptions);
     }
 
     case 'GET_POPUP_STATE': {
@@ -161,11 +297,14 @@ async function handleMessage(message, sender) {
     }
 
     case 'TOGGLE_GLOBAL': {
-      const next = await updateSettings((curr) => ({
-        ...curr,
-        enabledGlobal: typeof message.enabled === 'boolean' ? message.enabled : !curr.enabledGlobal,
-      }));
-      await syncAllRulesWithChrome(next);
+      const [next, subs] = await Promise.all([
+        updateSettings((curr) => ({
+          ...curr,
+          enabledGlobal: typeof message.enabled === 'boolean' ? message.enabled : !curr.enabledGlobal,
+        })),
+        getSubscriptions(),
+      ]);
+      await syncAllRulesWithChrome(next, subs);
       await configureBadge(next);
       return { settings: next };
     }
@@ -175,32 +314,38 @@ async function handleMessage(message, sender) {
       if (!['ads', 'privacy', 'annoyances'].includes(key)) {
         throw new Error(`Unknown ruleset key: ${key}`);
       }
-      const next = await updateSettings((curr) => ({
-        ...curr,
-        enabledRulesets: {
-          ...curr.enabledRulesets,
-          [key]: typeof message.enabled === 'boolean' ? message.enabled : !curr.enabledRulesets[key],
-        },
-      }));
-      await syncAllRulesWithChrome(next);
+      const [next, subs] = await Promise.all([
+        updateSettings((curr) => ({
+          ...curr,
+          enabledRulesets: {
+            ...curr.enabledRulesets,
+            [key]: typeof message.enabled === 'boolean' ? message.enabled : !curr.enabledRulesets[key],
+          },
+        })),
+        getSubscriptions(),
+      ]);
+      await syncAllRulesWithChrome(next, subs);
       return { settings: next };
     }
 
     case 'TOGGLE_SITE_ALLOWLIST': {
       const domain = normalizeDomain(message.hostname);
       if (!domain) throw new Error('Invalid hostname');
-      const next = await updateSettings((curr) => {
-        const alreadyPaused = isDomainInList(domain, curr.allowlistedDomains);
-        let allowlistedDomains;
-        if (alreadyPaused) {
-          const hierarchy = new Set(getDomainHierarchy(domain));
-          allowlistedDomains = curr.allowlistedDomains.filter((d) => !hierarchy.has(d));
-        } else {
-          allowlistedDomains = [...curr.allowlistedDomains, domain];
-        }
-        return { ...curr, allowlistedDomains };
-      });
-      await syncAllRulesWithChrome(next);
+      const [next, subs] = await Promise.all([
+        updateSettings((curr) => {
+          const alreadyPaused = isDomainInList(domain, curr.allowlistedDomains);
+          let allowlistedDomains;
+          if (alreadyPaused) {
+            const hierarchy = new Set(getDomainHierarchy(domain));
+            allowlistedDomains = curr.allowlistedDomains.filter((d) => !hierarchy.has(d));
+          } else {
+            allowlistedDomains = [...curr.allowlistedDomains, domain];
+          }
+          return { ...curr, allowlistedDomains };
+        }),
+        getSubscriptions(),
+      ]);
+      await syncAllRulesWithChrome(next, subs);
       return {
         settings: next,
         siteAllowlisted: isDomainInList(domain, next.allowlistedDomains),
@@ -210,7 +355,7 @@ async function handleMessage(message, sender) {
     case 'ADD_CUSTOM_COSMETIC_RULE': {
       const host = normalizeDomain(message.hostname);
       const selector = typeof message.selector === 'string' ? message.selector.trim() : '';
-      if (!host || !selector) throw new Error('Invalid cosmetic rule payload');
+      if (!host || !selector) throw new Error('Invalid domain or CSS selector');
 
       const next = await updateSettings((curr) => {
         const existing = curr.customCosmeticRules[host] ?? [];
@@ -244,31 +389,169 @@ async function handleMessage(message, sender) {
     }
 
     case 'SAVE_OPTIONS': {
-      const next = await saveSettings(message.settings);
-      await syncAllRulesWithChrome(next);
+      const [next, subs] = await Promise.all([
+        saveSettings(message.settings),
+        getSubscriptions(),
+      ]);
+      await syncAllRulesWithChrome(next, subs);
       await configureBadge(next);
       return { settings: next };
     }
 
     case 'GET_OPTIONS_DATA': {
-      const [settings, meta, availableStaticRules, dynamicRules, enabledRulesets] = await Promise.all([
-        getSettings(),
-        loadMeta(),
-        chrome.declarativeNetRequest.getAvailableStaticRuleCount(),
-        chrome.declarativeNetRequest.getDynamicRules(),
-        chrome.declarativeNetRequest.getEnabledRulesets(),
-      ]);
+      return buildOptionsPayload();
+    }
+
+    case 'ADD_SUBSCRIPTION': {
+      const rawUrl = typeof message.url === 'string' ? message.url.trim() : '';
+      let parsedUrl;
+      try {
+        parsedUrl = new URL(rawUrl);
+      } catch {
+        throw new Error('Invalid filter list URL');
+      }
+      if (!['https:', 'http:'].includes(parsedUrl.protocol)) {
+        throw new Error('Only http/https filter list URLs are supported');
+      }
+
+      const [existingSubs, settings] = await Promise.all([getSubscriptions(), getSettings()]);
+      if (existingSubs.some((s) => s.url === parsedUrl.toString())) {
+        throw new Error('This filter list URL is already subscribed');
+      }
+
+      const text = await fetchSubscriptionText(parsedUrl.toString());
+      const compiled = compileCustomFilterList(text);
+      const newSub = {
+        id: `sub_${Date.now()}`,
+        name: (typeof message.name === 'string' && message.name.trim()) || parsedUrl.hostname,
+        url: parsedUrl.toString(),
+        enabled: true,
+        lastUpdated: new Date().toISOString(),
+        error: null,
+        networkRules: compiled.networkRules,
+        cosmeticGeneric: compiled.cosmeticGeneric,
+        cosmeticDomains: compiled.cosmeticDomains,
+      };
+
+      const saved = await saveSubscriptions([...existingSubs, newSub]);
+      await syncAllRulesWithChrome(settings, saved);
+      return buildOptionsPayload();
+    }
+
+    case 'TOGGLE_SUBSCRIPTION': {
+      const [subs, settings] = await Promise.all([getSubscriptions(), getSettings()]);
+      const nextSubs = subs.map((s) => (
+        s.id === message.id
+          ? { ...s, enabled: typeof message.enabled === 'boolean' ? message.enabled : !s.enabled }
+          : s
+      ));
+      const saved = await saveSubscriptions(nextSubs);
+      await syncAllRulesWithChrome(settings, saved);
+      return buildOptionsPayload();
+    }
+
+    case 'REFRESH_SUBSCRIPTION': {
+      const [subs, settings] = await Promise.all([getSubscriptions(), getSettings()]);
+      const nextSubs = await Promise.all(subs.map(async (sub) => {
+        if (message.id && sub.id !== message.id) return sub;
+        try {
+          const text = await fetchSubscriptionText(sub.url);
+          const compiled = compileCustomFilterList(text);
+          return {
+            ...sub,
+            lastUpdated: new Date().toISOString(),
+            error: null,
+            networkRules: compiled.networkRules,
+            cosmeticGeneric: compiled.cosmeticGeneric,
+            cosmeticDomains: compiled.cosmeticDomains,
+          };
+        } catch (err) {
+          return { ...sub, error: err?.message ?? 'Refresh failed' };
+        }
+      }));
+      const saved = await saveSubscriptions(nextSubs);
+      await syncAllRulesWithChrome(settings, saved);
+      return buildOptionsPayload();
+    }
+
+    case 'REMOVE_SUBSCRIPTION': {
+      const [subs, settings] = await Promise.all([getSubscriptions(), getSettings()]);
+      const saved = await saveSubscriptions(subs.filter((s) => s.id !== message.id));
+      await syncAllRulesWithChrome(settings, saved);
+      return buildOptionsPayload();
+    }
+
+    case 'RESET_STATS': {
+      pendingStatsTotal = 0;
+      for (const k of Object.keys(pendingRulesetDeltas)) pendingRulesetDeltas[k] = 0;
+      pendingDomainDeltas.clear();
+      const stats = await resetStats();
+      return { stats };
+    }
+
+    case 'EXPORT_BACKUP': {
+      const [settings, subs] = await Promise.all([getSettings(), getSubscriptions()]);
       return {
-        settings,
-        meta,
-        quotas: {
-          availableStaticRules,
-          dynamicRulesCount: dynamicRules.length,
-          maxDynamicRules: chrome.declarativeNetRequest.MAX_NUMBER_OF_DYNAMIC_RULES ?? 30000,
-          guaranteedStaticRules: chrome.declarativeNetRequest.GUARANTEED_MINIMUM_STATIC_RULES ?? 30000,
-          enabledRulesets,
+        backup: {
+          version: 1,
+          exportedAt: new Date().toISOString(),
+          settings,
+          subscriptions: subs.map((s) => ({
+            id: s.id,
+            name: s.name,
+            url: s.url,
+            enabled: s.enabled,
+          })),
         },
       };
+    }
+
+    case 'IMPORT_BACKUP': {
+      const payload = message.backup;
+      if (!payload || typeof payload !== 'object' || !payload.settings) {
+        throw new Error('Invalid Shadow Blocker backup JSON');
+      }
+      const nextSettings = await saveSettings(payload.settings);
+      let nextSubs = await getSubscriptions();
+
+      if (Array.isArray(payload.subscriptions)) {
+        const sanitizedMeta = sanitizeSubscriptions(payload.subscriptions);
+        const merged = await Promise.all(sanitizedMeta.map(async (metaSub) => {
+          const existing = nextSubs.find((s) => s.url === metaSub.url);
+          if (existing) {
+            return { ...existing, name: metaSub.name, enabled: metaSub.enabled };
+          }
+          try {
+            const text = await fetchSubscriptionText(metaSub.url);
+            const compiled = compileCustomFilterList(text);
+            return {
+              ...metaSub,
+              lastUpdated: new Date().toISOString(),
+              error: null,
+              networkRules: compiled.networkRules,
+              cosmeticGeneric: compiled.cosmeticGeneric,
+              cosmeticDomains: compiled.cosmeticDomains,
+            };
+          } catch (err) {
+            return { ...metaSub, error: err?.message ?? 'Fetch failed during import' };
+          }
+        }));
+        nextSubs = await saveSubscriptions(merged);
+      }
+
+      await syncAllRulesWithChrome(nextSettings, nextSubs);
+      await configureBadge(nextSettings);
+      return buildOptionsPayload();
+    }
+
+    case 'RESET_ALL_SETTINGS': {
+      const [nextSettings, nextSubs] = await Promise.all([
+        saveSettings(DEFAULT_SETTINGS),
+        saveSubscriptions([]),
+      ]);
+      await syncAllRulesWithChrome(nextSettings, nextSubs);
+      await configureBadge(nextSettings);
+      return buildOptionsPayload();
     }
 
     case 'VALIDATE_CUSTOM_RULE': {

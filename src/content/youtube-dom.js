@@ -64,6 +64,7 @@
   const MEDIA_AD_EVENTS = ['loadedmetadata', 'durationchange', 'canplay', 'playing', 'timeupdate'];
 
   let active = true;
+  let autoSkipEnabled = true;
   let previousState = null; // { muted, playbackRate }
   let adPollTimer = null;
   let sweepScheduled = false;
@@ -164,11 +165,12 @@
       video.muted = true;
 
       const skipBtn = findVisibleSkipButton();
-      if (skipBtn) {
+      if (autoSkipEnabled && skipBtn) {
         triggerSkipClick(skipBtn);
       }
 
       if (
+        autoSkipEnabled &&
         video.readyState >= 1 &&
         Number.isFinite(video.duration) &&
         video.duration > 0 &&
@@ -242,7 +244,8 @@
     { type: 'GET_COSMETIC_RULES', hostname: location.hostname },
     (response) => {
       if (chrome.runtime.lastError || !response?.ok) return;
-      if (!response.active || !response.adsEnabled) {
+      autoSkipEnabled = response.youtubeAutoSkip !== false;
+      if (!response.active || !response.youtubeShield) {
         shutdownYouTubeBlocking();
       }
     },

@@ -16,6 +16,8 @@ Shadow Blocker runs natively on Chrome's `declarativeNetRequest` engine with pre
 │     • Priority 10,000,000 : Dynamic allowlists (Pause on site)             │
 │     • Priority  3,000,000 : Dynamic user custom block rules                │
 │     • Priority  2,000,000 : Curated local SDK & YouTube stealth redirects  │
+│     • Priority  1,500,000 : URL tracking-parameter queryTransform stripper │
+│     • Priority    500,000 : Dynamic custom filter list subscriptions       │
 │     • Priority  1–1.001M  : Static compiled lists (ads / privacy / cookie) │
 │                                                                            │
 │  2. Page Injection Layer (document_start)                                  │
@@ -44,16 +46,18 @@ Shadow Blocker runs natively on Chrome's `declarativeNetRequest` engine with pre
   - Emits each selector as a standalone CSS rule (`sel{display:none!important}`) so one browser quirk cannot invalidate neighboring selectors.
 - **Redirect Resource Sync (`syncRedirectResources`):** Copies required stub files from `@adguard/scriptlets/dist/redirect-files` into `resources/` and preserves custom local stubs (`youtube-ad-status.js`).
 
-### 2. Dynamic Rules, Allowlisting & Service Worker (`src/background/`)
-- **Settings & Domain Hierarchy (`storage.js`):** Normalizes URLs/domains (`normalizeDomain`), walks subdomains up to the apex (`getDomainHierarchy`, `isDomainInList`), and validates `enabledGlobal`, `enabledRulesets`, `allowlistedDomains`, `customNetworkRules`, and `customCosmeticRules` in `chrome.storage.local`.
-- **DNR Precedence & Custom Rules (`dynamic-rules.js`):**
-  - `parseCustomNetworkRule` supports plain domains (`ads.example.com`), ABP syntax (`||ads.example.com^`), allow rules (`@@||safe.example^`), and URL filter patterns.
-  - `buildDynamicRules` assigns priority `10,000,000` (`allowAllRequests` on `main_frame`/`sub_frame` + `allow` on `initiatorDomains`) for paused domains—higher than all static `$important` rules—and priority `3,000,000` for custom user block rules.
-  - `syncCosmeticContentScripts` dynamically registers `cosmetic-ads.css` and `cosmetic-annoyances.css` at `document_start` with `excludeMatches` for allowlisted sites, and explicitly excludes `*://*.youtube.com/*` / `*://youtube.com/*` from `cosmetic-ads.css` so YouTube's `.adsbox` DOM bait checks do not detect generic adblock stylesheets.
-- **Host Cosmetic Resolver (`cosmetic-resolver.js`):** Merges domain-specific selectors across the domain hierarchy, evaluates `conditionalGeneric` exclusions, strips `#@#` exceptions, and applies user-created custom cosmetic rules on top.
-- **Telemetry & Badges (`service-worker.js`):**
-  - Enables native per-tab blocked counts on the extension icon via `setExtensionActionOptions({ displayActionCountAsBadgeText: true })`.
-  - Records matched rules per tab via `chrome.declarativeNetRequest.onRuleMatchedDebug` into a 120-entry per-tab ring buffer (cleaned on tab removal/navigation) and exposes `getMatchedRules()` and `testMatchOutcome()` over runtime messaging.
+### 2. Dynamic Rules, Tracking Stripper, Subscriptions & Service Worker (`src/background/`)
+- **Settings, Subscriptions & Telemetry Storage (`storage.js`):** Normalizes URLs/domains (`normalizeDomain`), walks subdomains up to the apex (`getDomainHierarchy`, `isDomainInList`), and validates `enabledGlobal`, `enabledRulesets`, `features` (`stripTrackingParams`, `youtubeShield`, `youtubeAutoSkip`, `unlockCookieScroll`, `showBadgeCount`), `allowlistedDomains`, `customNetworkRules`, `customCosmeticRules`, `shadowBlockerSubscriptions`, and `shadowBlockerStats`.
+- **Runtime Filter List Compiler (`custom-list-compiler.js`):** Parses subscribed external Adblock `.txt` and hosts-format (`0.0.0.0` / `127.0.0.1`) lists directly in the extension into Chrome-safe dynamic DNR rules (`||domain^`, `@@||domain^`, `$third-party`, `$script`, `$image`, `$stylesheet`, `$xmlhttprequest`, `$sub_frame`, `$domain=...`) plus generic/domain cosmetic rules (`##`, `#@#`).
+- **DNR Precedence & Tracking Parameter Stripper (`dynamic-rules.js`):**
+  - `buildDynamicRules` registers a `redirect.transform.queryTransform.removeParams` rule (ID `1`, priority `1,500,000`) stripping `utm_*`, `fbclid`, `gclid`, `dclid`, `gbraid`, `wbraid`, `msclkid`, `mc_cid`, `mc_eid`, `igshid`, `yclid`, `_hsenc`, `_hsmi`, `mkt_tok` on `main_frame` navigations (skipping allowlisted domains).
+  - Assigns priority `10,000,000` (`allowAllRequests` + `allow`) for paused domains, `3,000,000` for custom user rules, and `500,000` for active subscriptions (bounded cleanly under Chrome's `30,000` dynamic rule limit).
+  - `syncCosmeticContentScripts` dynamically registers `cosmetic-ads.css` and `cosmetic-annoyances.css` at `document_start` with `excludeMatches` for allowlisted sites, and excludes `*://*.youtube.com/*` / `*://youtube.com/*` from `cosmetic-ads.css` so YouTube's `.adsbox` DOM bait checks do not detect generic adblock stylesheets.
+- **Host Cosmetic Resolver (`cosmetic-resolver.js`):** Merges domain-specific selectors across the domain hierarchy, evaluates `conditionalGeneric` exclusions and active subscription cosmetic rules, strips `#@#` exceptions, applies custom cosmetic rules on top, and passes active feature flags (`youtubeShield`, `youtubeAutoSkip`, `unlockCookieScroll`) to content scripts.
+- **Telemetry, Badges & Backup RPC (`service-worker.js`):**
+  - Controls native per-tab blocked counts via `setExtensionActionOptions({ displayActionCountAsBadgeText })`.
+  - Records matched rules per tab via `onRuleMatchedDebug` into a 120-entry per-tab ring buffer and persists throttled lifetime stats (`totalBlocked`, `byRuleset`, `topDomains`).
+  - Exposes subscription fetch/compile/toggle/refresh/remove, stats reset, `EXPORT_BACKUP`, `IMPORT_BACKUP`, `RESET_ALL_SETTINGS`, and `testMatchOutcome()` RPCs.
 
 ### 3. Cosmetic Injection & Scroll-Lock Recovery (`src/content/cosmetic.js`)
 - Queries `GET_COSMETIC_RULES` at `document_start` on `http:`/`https:` pages and mounts `<style id="shadow-blocker-cosmetic-domain">` as soon as `document.head` or `document.documentElement` is available.
@@ -85,9 +89,9 @@ Because YouTube aggressively checks for adblock side effects (`net::ERR_BLOCKED_
 - Renders an isolated closed Shadow DOM overlay (`z-index: 2147483647`, `[hidden] { display: none !important; }`) with hover bounding-box highlight and tag/dimension tooltip.
 - Supports mouse-wheel and button **Wider (Parent)** / **Narrower (Child)** traversal, stable CSS selector generation (skipping random CSS-in-JS hash tokens), live match counter, temporary **Preview**, and **Hide Element** persistence per domain.
 
-### 6. Popup, Options UI & Clean Packaging (`src/popup/`, `src/options/`, `build/pack-dist.mjs`, `build/generate-icons.mjs`)
+### 6. Popup, Upgraded Settings Dashboard & Packaging (`src/popup/`, `src/options/`, `build/pack-dist.mjs`, `build/generate-icons.mjs`)
 - **Popup (`src/popup/`):** Global toggle, per-site Pause/Resume, pending rule-change banner (`[hidden]`-safe) with 1-click **Reload tab**, blocked-request counter, Ads/Privacy/Annoyances switches, **Pick Element** launcher, and collapsible **Developer Match Log**.
-- **Options (`src/options/`):** Allowlist manager, multi-line custom network rules editor, Element Picker cosmetic rules list, live MV3 quota panel (`getAvailableStaticRuleCount()`, dynamic count, active rulesets), and interactive `testMatchOutcome()` URL tester.
+- **Settings Dashboard (`src/options/`):** Sidebar-navigated 4-tab UI (**Overview & Shields**, **Filter Lists**, **Allowlist & Rules**, **Diagnostics & Backup**) featuring KPI counters, lifetime layer & top-domain analytics, feature shield toggles, external filter-list subscription management with 1-click presets, allowlist & cosmetic search filters, live custom network rule syntax validation, manual cosmetic rule creation, MV3 static/dynamic quota bars, `testMatchOutcome()` URL tester, JSON backup export/import, and two-step settings reset.
 - **Asset Tooling:** `generate-icons.mjs` creates crisp 16/32/48/128 px PNG icons using pure Node `zlib` without image dependencies; `pack-dist.mjs` outputs a minimal `dist/` bundle excluding `node_modules`, `.cache`, `build`, `tests`, and dotfiles.
 
 ---
@@ -124,10 +128,11 @@ shadow_blocker/
 ├── rulesets/                       # Pre-compiled DNR rulesets, CSS, and meta.json
 ├── src/
 │   ├── background/
-│   │   ├── storage.js              # Settings schema, validation, domain helpers
-│   │   ├── dynamic-rules.js        # DNR rule syncing & CSS script registration
-│   │   ├── cosmetic-resolver.js    # Per-host cosmetic + exception selector resolver
-│   │   └── service-worker.js       # Lifecycle, badge counters, debug log, RPC
+│   │   ├── storage.js              # Settings, subscriptions & lifetime stats schema
+│   │   ├── custom-list-compiler.js # Runtime Adblock/hosts parser for custom lists
+│   │   ├── dynamic-rules.js        # DNR rule syncing, tracking stripper & CSS scripts
+│   │   ├── cosmetic-resolver.js    # Per-host cosmetic + subscription selector resolver
+│   │   └── service-worker.js       # Lifecycle, badges, stats, subscriptions, backup RPC
 │   ├── content/
 │   │   ├── cosmetic.js             # Domain cosmetic injector & scroll-unlock guard
 │   │   ├── picker.js               # On-demand closed Shadow DOM Element Picker
@@ -201,9 +206,8 @@ npm run update-rules
 ## Future Improvements
 
 - **Extended Procedural Cosmetic Engine:** Add lightweight runtime support for `#?#` extended selectors (`:has-text()`, `:upward()`, `:remove()`) skipped during static CSS extraction (`280` rules currently skipped).
-- **Differential Dynamic Filter Subscriptions:** Allow subscribing to custom filter list URLs directly from the Options page by compiling diffs into dynamic DNR rules (`updateDynamicRules`, up to Chrome's 30,000 limit) without requiring a local Node rebuild.
+- **Differential Dynamic Filter Subscriptions:** Upgrade the runtime subscription compiler with delta-caching and scheduled background updates via `chrome.alarms` (custom URL subscriptions & manual updates are already supported in **Filter Lists**).
 - **General Scriptlet Injection Runtime (`+js(...)`):** Bundle a curated set of safe, local anti-adblock scriptlets (e.g., `set-constant`, `abort-on-property-read`, `prevent-fetch`) for sites beyond YouTube.
 - **Strict / Compact Preset Mode:** Add a `--compact` build option capping default-enabled static rules under Chrome's `30,000` `GUARANTEED_MINIMUM_STATIC_RULES` ceiling for profiles running multiple content-blocking extensions simultaneously.
-- **Profile Import & Export:** Export and import allowlists, custom network rules, and Element Picker selectors as JSON or standard Adblock `.txt` filter syntax.
-- **Automated Browser E2E Verification:** Add Playwright/Puppeteer tests launching Chromium with `--load-extension=./dist` to verify live network blocking, YouTube playback, Element Picker persistence, and popup toggles automatically.
+- **Automated Browser E2E Verification:** Add Playwright/Puppeteer tests launching Chromium with `--load-extension=./dist` to verify live network blocking, YouTube playback, Element Picker persistence, and popup/settings toggles automatically.
 - **Cross-Browser Packaging & CWS Build Mode:** Add a production build flag (`--release`) to strip `declarativeNetRequestFeedback` and emit browser-specific manifest adjustments for Firefox MV3 / Edge.
