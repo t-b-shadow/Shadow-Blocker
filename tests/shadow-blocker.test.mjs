@@ -11,12 +11,19 @@ import {
 import {
   DEFAULT_SETTINGS,
   getDomainHierarchy,
+  getLocalDateKey,
   isDomainInList,
   normalizeDomain,
   sanitizeSettings,
   sanitizeStats,
   sanitizeSubscriptions,
 } from '../src/background/storage.js';
+import {
+  LOCAL_STATS_KEY,
+  clearLocalLifetimeStats,
+  readLocalLifetimeStats,
+  writeLocalLifetimeStats,
+} from '../src/background/lifetime-store.js';
 import {
   TRACKING_QUERY_PARAMS,
   buildDynamicRules,
@@ -381,12 +388,31 @@ test('resolveCosmeticSelectorsForHost respects hierarchy, exceptions, allowlist,
   assert.equal(pausedRes.active, false);
   assert.deepEqual(pausedRes.selectors, []);
 
+  const todayKey = getLocalDateKey(new Date('2026-12-19T12:00:00Z'));
   const stats = sanitizeStats({
     totalBlocked: 42,
     byRuleset: { ads: 30, privacy: 12 },
+    dailyHistory: { [todayKey]: 42, 'invalid-date': 99, '2026-12-18': 10 },
     topDomains: { 'doubleclick.net': 25, 'tracker.io': 17 },
   });
   assert.equal(stats.totalBlocked, 42);
   assert.equal(stats.byRuleset.ads, 30);
+  assert.equal(stats.dailyHistory[todayKey], 42);
+  assert.equal(stats.dailyHistory['invalid-date'], undefined);
   assert.equal(stats.topDomains['doubleclick.net'], 25);
+
+  const memMap = new Map();
+  const mockLocalStorage = {
+    getItem: (k) => (memMap.has(k) ? memMap.get(k) : null),
+    setItem: (k, v) => memMap.set(k, String(v)),
+    removeItem: (k) => memMap.delete(k),
+  };
+
+  const written = writeLocalLifetimeStats(stats, mockLocalStorage);
+  assert.equal(written.totalBlocked, 42);
+  assert.ok(memMap.has(LOCAL_STATS_KEY));
+  assert.equal(readLocalLifetimeStats(mockLocalStorage).dailyHistory['2026-12-18'], 10);
+
+  clearLocalLifetimeStats(mockLocalStorage);
+  assert.equal(readLocalLifetimeStats(mockLocalStorage).totalBlocked, 0);
 });

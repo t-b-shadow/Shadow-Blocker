@@ -41,9 +41,16 @@
     </div>
 
     <section class="stats-card">
-      <div class="stat">
-        <span id="blocked-count" class="stat-value">0</span>
-        <span class="stat-label">Blocked on this tab</span>
+      <div class="stats-pair">
+        <div class="stat">
+          <span id="blocked-count" class="stat-value">0</span>
+          <span class="stat-label">This tab</span>
+        </div>
+        <div class="stat-divider"></div>
+        <div class="stat">
+          <span id="lifetime-count" class="stat-value stat-lifetime">0</span>
+          <span class="stat-label">Lifetime</span>
+        </div>
       </div>
       <button id="picker-btn" class="btn btn-primary" disabled>Pick Element</button>
     </section>
@@ -92,7 +99,7 @@
     </details>
 
     <footer class="footer">
-      <button id="options-btn" class="btn btn-ghost">Options &amp; Custom Rules</button>
+      <button id="options-btn" class="btn btn-ghost">Dashboard &amp; Settings</button>
     </footer>
   </div>
   <script type="module" src="popup.js"></script>

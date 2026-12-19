@@ -1,5 +1,10 @@
 import { parseCustomNetworkRule } from '../background/dynamic-rules.js';
-import { normalizeDomain } from '../background/storage.js';
+import { getLocalDateKey, normalizeDomain } from '../background/storage.js';
+import {
+  clearLocalLifetimeStats,
+  readLocalLifetimeStats,
+  writeLocalLifetimeStats,
+} from '../background/lifetime-store.js';
 
 const TAB_TITLES = {
   overview: {
@@ -32,10 +37,15 @@ const globalStatusLabel = document.getElementById('global-status-label');
 const sidebarRuleTotal = document.getElementById('sidebar-rule-total');
 
 const kpiTotalBlocked = document.getElementById('kpi-total-blocked');
+const kpiTodayBlocked = document.getElementById('kpi-today-blocked');
+const kpiSevenDays = document.getElementById('kpi-seven-days');
 const kpiStaticRules = document.getElementById('kpi-static-rules');
 const kpiStaticSets = document.getElementById('kpi-static-sets');
 const kpiDynamicRules = document.getElementById('kpi-dynamic-rules');
 const kpiAllowlistCount = document.getElementById('kpi-allowlist-count');
+const localStorageBadge = document.getElementById('localstorage-badge');
+const chartPeakLabel = document.getElementById('chart-peak-label');
+const dailyChart = document.getElementById('daily-chart');
 const resetStatsBtn = document.getElementById('reset-stats-btn');
 
 const rulesetToggles = [...document.querySelectorAll('input[data-ruleset]')];
@@ -80,6 +90,7 @@ const importBackupInput = document.getElementById('import-backup-input');
 const resetAllBtn = document.getElementById('reset-all-btn');
 
 let currentState = null;
+let activeTab = 'overview';
 let toastTimer = null;
 let resetArmed = false;
 let resetArmTimer = null;
@@ -103,15 +114,20 @@ async function sendMessage(payload) {
 }
 
 function switchTab(tabId) {
+  const target = TAB_TITLES[tabId] ? tabId : 'overview';
+  activeTab = target;
   for (const btn of navButtons) {
-    btn.classList.toggle('is-active', btn.dataset.tab === tabId);
+    btn.classList.toggle('is-active', btn.dataset.tab === target);
   }
   for (const panel of tabPanels) {
-    panel.hidden = panel.dataset.panel !== tabId;
+    panel.hidden = panel.dataset.panel !== target;
   }
-  const meta = TAB_TITLES[tabId] || TAB_TITLES.overview;
+  const meta = TAB_TITLES[target];
   pageTitle.textContent = meta.title;
   pageSubtitle.textContent = meta.subtitle;
+  if (location.hash !== `#${target}`) {
+    history.replaceState(null, '', `#${target}`);
+  }
 }
 
 function makeBarRow(label, valueText, pct) {
@@ -137,36 +153,83 @@ function makeBarRow(label, valueText, pct) {
   return row;
 }
 
-function renderOverview(data) {
-  const { settings, stats, meta, quotas } = data;
+function formatDateParts(dateInput) {
+  const d = dateInput instanceof Date ? dateInput : new Date(dateInput);
+  if (Number.isNaN(d.getTime())) return null;
+  const dd = String(d.getDate()).padStart(2, '0');
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const yy = String(d.getFullYear()).slice(-2);
+  return { dd, mm, yy };
+}
 
-  globalToggle.checked = settings.enabledGlobal;
-  globalDot.className = `status-dot ${settings.enabledGlobal ? 'is-active' : 'is-paused'}`;
-  globalStatusLabel.textContent = settings.enabledGlobal ? 'Protection Active' : 'Protection Paused';
-  const totalStatic = meta?.totalRules ?? 0;
-  sidebarRuleTotal.textContent = `${(totalStatic + quotas.dynamicRulesCount).toLocaleString()} total rules`;
+function formatDateDDMMYY(dateInput) {
+  const parts = formatDateParts(dateInput);
+  return parts ? `${parts.dd}/${parts.mm}/${parts.yy}` : '—';
+}
 
-  kpiTotalBlocked.textContent = (stats?.totalBlocked ?? 0).toLocaleString();
-  kpiStaticRules.textContent = totalStatic.toLocaleString();
-  kpiStaticSets.textContent = `${quotas.enabledRulesets.length} ruleset${quotas.enabledRulesets.length === 1 ? '' : 's'} enabled`;
-  kpiDynamicRules.textContent = quotas.dynamicRulesCount.toLocaleString();
-  kpiAllowlistCount.textContent = String(settings.allowlistedDomains.length);
+function formatDateDDMM(dateInput) {
+  const parts = formatDateParts(dateInput);
+  return parts ? `${parts.dd}/${parts.mm}` : '—';
+}
 
-  for (const toggle of rulesetToggles) {
-    const key = toggle.dataset.ruleset;
-    toggle.checked = Boolean(settings.enabledRulesets[key]);
-    toggle.disabled = !settings.enabledGlobal;
+function renderStatsSection(stats) {
+  const syncedStats = writeLocalLifetimeStats(stats);
+  const dailyHistory = syncedStats.dailyHistory ?? {};
+  const todayKey = getLocalDateKey();
+
+  const days = [];
+  const baseDate = new Date();
+  for (let offset = 13; offset >= 0; offset -= 1) {
+    const d = new Date(baseDate.getFullYear(), baseDate.getMonth(), baseDate.getDate() - offset);
+    const key = getLocalDateKey(d);
+    const count = dailyHistory[key] || 0;
+    const isToday = key === todayKey;
+    const axisLabel = isToday ? 'Today' : formatDateDDMM(d);
+    const tooltipDate = formatDateDDMMYY(d);
+    days.push({ key, axisLabel, tooltipDate, count, isToday });
   }
 
-  for (const toggle of featureToggles) {
-    const key = toggle.dataset.feature;
-    toggle.checked = settings.features?.[key] !== false;
-    toggle.disabled = !settings.enabledGlobal;
+  const todayBlocked = dailyHistory[todayKey] || 0;
+  const sevenDayTotal = days.slice(-7).reduce((sum, d) => sum + d.count, 0);
+  const peak = Math.max(0, ...days.map((d) => d.count));
+
+  kpiTotalBlocked.textContent = (syncedStats.totalBlocked ?? 0).toLocaleString();
+  kpiTodayBlocked.textContent = todayBlocked.toLocaleString();
+  kpiSevenDays.textContent = `${sevenDayTotal.toLocaleString()} in last 7 days`;
+  chartPeakLabel.textContent = `Peak: ${peak.toLocaleString()} / day`;
+  if (localStorageBadge) {
+    localStorageBadge.textContent = 'localStorage synced';
   }
 
-  // Stats breakdown bars
+  dailyChart.textContent = '';
+  const scaleMax = Math.max(1, peak);
+  for (const day of days) {
+    const col = document.createElement('div');
+    col.className = `chart-col${day.isToday ? ' is-today' : ''}`;
+    col.title = `${day.tooltipDate}${day.isToday ? ' (Today)' : ''}: ${day.count.toLocaleString()} blocked`;
+
+    const countEl = document.createElement('div');
+    countEl.className = 'chart-count';
+    countEl.textContent = day.count > 0 ? day.count.toLocaleString() : '';
+
+    const wrap = document.createElement('div');
+    wrap.className = 'chart-bar-wrap';
+    const bar = document.createElement('div');
+    bar.className = 'chart-bar';
+    bar.style.height = day.count > 0 ? `${Math.max(8, Math.round((day.count / scaleMax) * 100))}%` : '3px';
+    if (day.count === 0) bar.style.opacity = '0.28';
+    wrap.appendChild(bar);
+
+    const dayEl = document.createElement('div');
+    dayEl.className = 'chart-day';
+    dayEl.textContent = day.axisLabel;
+
+    col.append(countEl, wrap, dayEl);
+    dailyChart.appendChild(col);
+  }
+
   statsBreakdown.textContent = '';
-  const byRuleset = stats?.byRuleset ?? {};
+  const byRuleset = syncedStats.byRuleset ?? {};
   const maxHit = Math.max(1, ...Object.values(byRuleset));
   const layerNames = {
     ads: 'Ads & Banners',
@@ -180,9 +243,8 @@ function renderOverview(data) {
     statsBreakdown.appendChild(makeBarRow(title, count.toLocaleString(), (count / maxHit) * 100));
   }
 
-  // Top blocked domains
   topDomainsList.textContent = '';
-  const topEntries = Object.entries(stats?.topDomains ?? {})
+  const topEntries = Object.entries(syncedStats.topDomains ?? {})
     .sort((a, b) => b[1] - a[1])
     .slice(0, 10);
   if (topEntries.length === 0) {
@@ -205,11 +267,40 @@ function renderOverview(data) {
   }
 }
 
+function renderOverview(data) {
+  const { settings, stats, meta, quotas } = data;
+
+  globalToggle.checked = settings.enabledGlobal;
+  globalDot.className = `status-dot ${settings.enabledGlobal ? 'is-active' : 'is-paused'}`;
+  globalStatusLabel.textContent = settings.enabledGlobal ? 'Protection Active' : 'Protection Paused';
+  const totalStatic = meta?.totalRules ?? 0;
+  sidebarRuleTotal.textContent = `${(totalStatic + quotas.dynamicRulesCount).toLocaleString()} total rules`;
+
+  kpiStaticRules.textContent = totalStatic.toLocaleString();
+  kpiStaticSets.textContent = `${quotas.enabledRulesets.length} ruleset${quotas.enabledRulesets.length === 1 ? '' : 's'} enabled`;
+  kpiDynamicRules.textContent = quotas.dynamicRulesCount.toLocaleString();
+  kpiAllowlistCount.textContent = `${settings.allowlistedDomains.length} paused site${settings.allowlistedDomains.length === 1 ? '' : 's'}`;
+
+  for (const toggle of rulesetToggles) {
+    const key = toggle.dataset.ruleset;
+    toggle.checked = Boolean(settings.enabledRulesets[key]);
+    toggle.disabled = !settings.enabledGlobal;
+  }
+
+  for (const toggle of featureToggles) {
+    const key = toggle.dataset.feature;
+    toggle.checked = settings.features?.[key] !== false;
+    toggle.disabled = !settings.enabledGlobal;
+  }
+
+  renderStatsSection(stats);
+}
+
 function renderListsTab(data) {
   const { meta, subscriptions } = data;
 
   metaGeneratedAt.textContent = meta?.generatedAt
-    ? `Built ${new Date(meta.generatedAt).toLocaleDateString()}`
+    ? `Built ${formatDateDDMMYY(meta.generatedAt)}`
     : 'Built-in lists';
 
   builtinListsGrid.textContent = '';
@@ -252,7 +343,9 @@ function renderListsTab(data) {
     url.textContent = sub.url;
     const statsLine = document.createElement('div');
     statsLine.className = 'sub-stats';
-    const updatedLabel = sub.lastUpdated ? new Date(sub.lastUpdated).toLocaleString() : 'Never';
+    const updatedLabel = sub.lastUpdated
+      ? `${formatDateDDMMYY(sub.lastUpdated)} ${new Date(sub.lastUpdated).toLocaleTimeString()}`
+      : 'Never';
     statsLine.textContent = `${sub.networkCount.toLocaleString()} network · ${sub.cosmeticCount.toLocaleString()} cosmetic · Updated ${updatedLabel}`;
     info.append(title, url, statsLine);
 
@@ -518,6 +611,7 @@ for (const toggle of featureToggles) {
 resetStatsBtn.addEventListener('click', async () => {
   try {
     await sendMessage({ type: 'RESET_STATS' });
+    clearLocalLifetimeStats();
     flashToast('Stats cleared');
     await loadOptions();
   } catch (err) {
@@ -726,11 +820,39 @@ resetAllBtn.addEventListener('click', async () => {
   resetAllBtn.textContent = 'Reset All Settings';
   try {
     const res = await sendMessage({ type: 'RESET_ALL_SETTINGS' });
+    clearLocalLifetimeStats();
     applyPayload(res);
     flashToast('All settings reset to defaults');
   } catch (err) {
     flashToast(err.message, true);
   }
 });
+
+// Hydrate dashboard immediately from localStorage, honor hash tab, and auto-refresh stats
+renderStatsSection(readLocalLifetimeStats());
+if (location.hash) {
+  switchTab(location.hash.slice(1));
+}
+window.addEventListener('hashchange', () => {
+  if (location.hash) switchTab(location.hash.slice(1));
+});
+
+setInterval(async () => {
+  if (!document.hidden && activeTab === 'overview') {
+    try {
+      const res = await sendMessage({ type: 'GET_OPTIONS_DATA' });
+      if (currentState) {
+        currentState.stats = res.stats;
+        currentState.quotas = res.quotas;
+      } else {
+        currentState = res;
+      }
+      renderOverview(res);
+      renderQuotas(res.meta, res.quotas);
+    } catch {
+      // Ignore transient poll errors
+    }
+  }
+}, 3000);
 
 void loadOptions();

@@ -47,7 +47,7 @@ Shadow Blocker runs natively on Chrome's `declarativeNetRequest` engine with pre
 - **Redirect Resource Sync (`syncRedirectResources`):** Copies required stub files from `@adguard/scriptlets/dist/redirect-files` into `resources/` and preserves custom local stubs (`youtube-ad-status.js`).
 
 ### 2. Dynamic Rules, Tracking Stripper, Subscriptions & Service Worker (`src/background/`)
-- **Settings, Subscriptions & Telemetry Storage (`storage.js`):** Normalizes URLs/domains (`normalizeDomain`), walks subdomains up to the apex (`getDomainHierarchy`, `isDomainInList`), and validates `enabledGlobal`, `enabledRulesets`, `features` (`stripTrackingParams`, `youtubeShield`, `youtubeAutoSkip`, `unlockCookieScroll`, `showBadgeCount`), `allowlistedDomains`, `customNetworkRules`, `customCosmeticRules`, `shadowBlockerSubscriptions`, and `shadowBlockerStats`.
+- **Settings, Subscriptions & Telemetry Storage (`storage.js`, `lifetime-store.js`):** Normalizes URLs/domains (`normalizeDomain`), walks subdomains up to the apex (`getDomainHierarchy`, `isDomainInList`), and validates `enabledGlobal`, `enabledRulesets`, `features` (`stripTrackingParams`, `youtubeShield`, `youtubeAutoSkip`, `unlockCookieScroll`, `showBadgeCount`), `allowlistedDomains`, `customNetworkRules`, `customCosmeticRules`, `shadowBlockerSubscriptions`, and `shadowBlockerStats` (including 30-day `dailyHistory`). UI pages (`popup.js`, `options.js`) mirror lifetime statistics into `window.localStorage` (`shadowBlockerLifetimeStats`) via `lifetime-store.js` for instant hydration and persistence.
 - **Runtime Filter List Compiler (`custom-list-compiler.js`):** Parses subscribed external Adblock `.txt` and hosts-format (`0.0.0.0` / `127.0.0.1`) lists directly in the extension into Chrome-safe dynamic DNR rules (`||domain^`, `@@||domain^`, `$third-party`, `$script`, `$image`, `$stylesheet`, `$xmlhttprequest`, `$sub_frame`, `$domain=...`) plus generic/domain cosmetic rules (`##`, `#@#`).
 - **DNR Precedence & Tracking Parameter Stripper (`dynamic-rules.js`):**
   - `buildDynamicRules` registers a `redirect.transform.queryTransform.removeParams` rule (ID `1`, priority `1,500,000`) stripping `utm_*`, `fbclid`, `gclid`, `dclid`, `gbraid`, `wbraid`, `msclkid`, `mc_cid`, `mc_eid`, `igshid`, `yclid`, `_hsenc`, `_hsmi`, `mkt_tok` on `main_frame` navigations (skipping allowlisted domains).
@@ -90,8 +90,8 @@ Because YouTube aggressively checks for adblock side effects (`net::ERR_BLOCKED_
 - Supports mouse-wheel and button **Wider (Parent)** / **Narrower (Child)** traversal, stable CSS selector generation (skipping random CSS-in-JS hash tokens), live match counter, temporary **Preview**, and **Hide Element** persistence per domain.
 
 ### 6. Popup, Upgraded Settings Dashboard & Packaging (`src/popup/`, `src/options/`, `build/pack-dist.mjs`, `build/generate-icons.mjs`)
-- **Popup (`src/popup/`):** Global toggle, per-site Pause/Resume, pending rule-change banner (`[hidden]`-safe) with 1-click **Reload tab**, blocked-request counter, Ads/Privacy/Annoyances switches, **Pick Element** launcher, and collapsible **Developer Match Log**.
-- **Settings Dashboard (`src/options/`):** Sidebar-navigated 4-tab UI (**Overview & Shields**, **Filter Lists**, **Allowlist & Rules**, **Diagnostics & Backup**) featuring KPI counters, lifetime layer & top-domain analytics, feature shield toggles, external filter-list subscription management with 1-click presets, allowlist & cosmetic search filters, live custom network rule syntax validation, manual cosmetic rule creation, MV3 static/dynamic quota bars, `testMatchOutcome()` URL tester, JSON backup export/import, and two-step settings reset.
+- **Popup (`src/popup/`):** Global toggle, per-site Pause/Resume, pending rule-change banner (`[hidden]`-safe) with 1-click **Reload tab**, live **This tab** + `localStorage`-cached **Lifetime** counters, Ads/Privacy/Annoyances switches, **Pick Element** launcher, collapsible **Developer Match Log**, and a **Dashboard & Settings** button.
+- **Settings & Analytics Dashboard (`src/options/`):** Sidebar-navigated 4-tab UI (**Overview & Shields**, **Filter Lists**, **Allowlist & Rules**, **Diagnostics & Backup**) featuring live `localStorage`-synced KPI counters (Lifetime, Today, 7-Day), a **14-Day Blocking Activity** bar chart, layer & top-domain analytics, feature shield toggles, external filter-list subscriptions with 1-click presets, allowlist & cosmetic search filters, live custom network rule syntax validation, manual cosmetic rule creation, MV3 static/dynamic quota bars, `testMatchOutcome()` URL tester, JSON backup export/import, and two-step settings reset.
 - **Asset Tooling:** `generate-icons.mjs` creates crisp 16/32/48/128 px PNG icons using pure Node `zlib` without image dependencies; `pack-dist.mjs` outputs a minimal `dist/` bundle excluding `node_modules`, `.cache`, `build`, `tests`, and dotfiles.
 
 ---
@@ -128,7 +128,8 @@ shadow_blocker/
 ├── rulesets/                       # Pre-compiled DNR rulesets, CSS, and meta.json
 ├── src/
 │   ├── background/
-│   │   ├── storage.js              # Settings, subscriptions & lifetime stats schema
+│   │   ├── storage.js              # Settings, subscriptions & daily/lifetime stats
+│   │   ├── lifetime-store.js       # window.localStorage mirror for UI instant hydration
 │   │   ├── custom-list-compiler.js # Runtime Adblock/hosts parser for custom lists
 │   │   ├── dynamic-rules.js        # DNR rule syncing, tracking stripper & CSS scripts
 │   │   ├── cosmetic-resolver.js    # Per-host cosmetic + subscription selector resolver

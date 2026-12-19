@@ -122,6 +122,13 @@ h1 {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 10px;
+}
+
+.stats-pair {
+  display: flex;
+  align-items: center;
+  gap: 12px;
 }
 
 .stat {
@@ -129,11 +136,21 @@ h1 {
   flex-direction: column;
 }
 
+.stat-divider {
+  width: 1px;
+  height: 28px;
+  background: #334155;
+}
+
 .stat-value {
-  font-size: 22px;
+  font-size: 21px;
   font-weight: 800;
   color: #38bdf8;
   line-height: 1.1;
+}
+
+.stat-value.stat-lifetime {
+  color: #a5b4fc;
 }
 
 .stat-label {

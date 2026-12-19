@@ -46,8 +46,16 @@ export const DEFAULT_STATS = {
     redirects: 0,
     dynamic: 0,
   },
+  dailyHistory: {},
   topDomains: {},
 };
+
+export function getLocalDateKey(date = new Date()) {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
 
 const STORAGE_KEY = 'shadowBlockerSettings';
 const SUBSCRIPTIONS_KEY = 'shadowBlockerSubscriptions';
@@ -200,6 +208,18 @@ export function sanitizeStats(raw) {
     redirects: Number(input.byRuleset?.redirects) || 0,
     dynamic: Number(input.byRuleset?.dynamic) || 0,
   };
+
+  const dailyHistory = {};
+  if (input.dailyHistory && typeof input.dailyHistory === 'object') {
+    const validDays = Object.entries(input.dailyHistory)
+      .filter(([day, count]) => /^\d{4}-\d{2}-\d{2}$/.test(day) && Number.isFinite(count) && count > 0)
+      .sort((a, b) => a[0].localeCompare(b[0]))
+      .slice(-30);
+    for (const [day, count] of validDays) {
+      dailyHistory[day] = count;
+    }
+  }
+
   const topDomains = {};
   if (input.topDomains && typeof input.topDomains === 'object') {
     const sorted = Object.entries(input.topDomains)
@@ -213,6 +233,7 @@ export function sanitizeStats(raw) {
   return {
     totalBlocked: Number(input.totalBlocked) || 0,
     byRuleset,
+    dailyHistory,
     topDomains,
   };
 }

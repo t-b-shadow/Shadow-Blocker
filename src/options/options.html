@@ -70,7 +70,15 @@
           <div class="kpi-card">
             <div class="kpi-label">Lifetime Blocked</div>
             <div id="kpi-total-blocked" class="kpi-value">0</div>
-            <button id="reset-stats-btn" class="btn-inline">Reset counter</button>
+            <div class="kpi-footer-row">
+              <span id="localstorage-badge" class="badge-sync">localStorage synced</span>
+              <button id="reset-stats-btn" class="btn-inline">Reset</button>
+            </div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Blocked Today</div>
+            <div id="kpi-today-blocked" class="kpi-value">0</div>
+            <div id="kpi-seven-days" class="kpi-sub">0 in last 7 days</div>
           </div>
           <div class="kpi-card">
             <div class="kpi-label">Static Filter Rules</div>
@@ -78,15 +86,21 @@
             <div id="kpi-static-sets" class="kpi-sub">4 rulesets</div>
           </div>
           <div class="kpi-card">
-            <div class="kpi-label">Dynamic Rules Used</div>
+            <div class="kpi-label">Dynamic Rules / Paused</div>
             <div id="kpi-dynamic-rules" class="kpi-value">0</div>
-            <div class="kpi-sub">of 30,000 Chrome limit</div>
+            <div id="kpi-allowlist-count" class="kpi-sub">0 paused sites</div>
           </div>
-          <div class="kpi-card">
-            <div class="kpi-label">Paused Sites</div>
-            <div id="kpi-allowlist-count" class="kpi-value">0</div>
-            <div class="kpi-sub">Allowlisted domains</div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2>14-Day Blocking Activity</h2>
+              <p class="muted">Daily requests intercepted &amp; persisted locally via <code>localStorage</code> (<code>shadowBlockerLifetimeStats</code>).</p>
+            </div>
+            <span id="chart-peak-label" class="badge-muted">Peak: 0 / day</span>
           </div>
+          <div id="daily-chart" class="daily-chart" role="img" aria-label="14-day blocked requests chart"></div>
         </div>
 
         <div class="two-col">

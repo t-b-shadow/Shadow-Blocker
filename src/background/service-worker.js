@@ -1,6 +1,7 @@
 import {
   DEFAULT_SETTINGS,
   getDomainHierarchy,
+  getLocalDateKey,
   getSettings,
   getStats,
   getSubscriptions,
@@ -44,7 +45,9 @@ async function flushStats() {
   pendingDomainDeltas.clear();
 
   const current = await getStats();
+  const todayKey = getLocalDateKey();
   current.totalBlocked += deltaTotal;
+  current.dailyHistory[todayKey] = (current.dailyHistory[todayKey] || 0) + deltaTotal;
   for (const [k, v] of Object.entries(rulesetCopy)) {
     if (v > 0 && k in current.byRuleset) {
       current.byRuleset[k] += v;
@@ -274,10 +277,12 @@ async function handleMessage(message, sender) {
     }
 
     case 'GET_POPUP_STATE': {
-      const [settings, activeTab, meta] = await Promise.all([
+      await flushStats();
+      const [settings, activeTab, meta, stats] = await Promise.all([
         getSettings(),
         getActiveTabInfo(),
         loadMeta(),
+        getStats(),
       ]);
       const siteAllowlisted = activeTab.hostname
         ? isDomainInList(activeTab.hostname, settings.allowlistedDomains)
@@ -293,6 +298,7 @@ async function handleMessage(message, sender) {
         blockedCount,
         recentMatches,
         meta,
+        stats,
       };
     }
 

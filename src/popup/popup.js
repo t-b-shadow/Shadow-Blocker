@@ -1,8 +1,14 @@
+import {
+  readLocalLifetimeStats,
+  writeLocalLifetimeStats,
+} from '../background/lifetime-store.js';
+
 const globalToggle = document.getElementById('global-toggle');
 const totalRulesMeta = document.getElementById('total-rules-meta');
 const siteHostname = document.getElementById('site-hostname');
 const siteToggleBtn = document.getElementById('site-toggle-btn');
 const blockedCountEl = document.getElementById('blocked-count');
+const lifetimeCountEl = document.getElementById('lifetime-count');
 const pickerBtn = document.getElementById('picker-btn');
 const reloadBanner = document.getElementById('reload-banner');
 const reloadTabBtn = document.getElementById('reload-tab-btn');
@@ -12,6 +18,10 @@ const optionsBtn = document.getElementById('options-btn');
 const rulesetToggles = [...document.querySelectorAll('input[data-ruleset]')];
 
 let currentState = null;
+
+// Instant hydration from window.localStorage before async worker roundtrip
+const cachedStats = readLocalLifetimeStats();
+lifetimeCountEl.textContent = (cachedStats.totalBlocked ?? 0).toLocaleString();
 
 function sendMessage(payload) {
   return chrome.runtime.sendMessage(payload);
@@ -85,6 +95,10 @@ function renderState(state) {
   }
 
   blockedCountEl.textContent = String(blockedCount ?? 0);
+  if (state.stats) {
+    const synced = writeLocalLifetimeStats(state.stats);
+    lifetimeCountEl.textContent = (synced.totalBlocked ?? 0).toLocaleString();
+  }
   renderMatchedLogs(recentMatches ?? []);
 }
 
