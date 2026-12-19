@@ -571,6 +571,7 @@ async function buildOptionsPayload() {
     subscriptions: summarizeSubscriptions(subscriptions),
     stats,
     meta,
+    recentLogs: globalRecentLogs.slice(0, 20),
     lastAutoUpdateAt: autoUpdateStored[AUTO_UPDATE_KEY] ?? null,
     syncMeta,
     quotas: {

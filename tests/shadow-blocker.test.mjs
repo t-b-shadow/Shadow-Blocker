@@ -803,4 +803,25 @@ test('Batch 4: full ABP custom modifiers, Chrome sync chunking, regional presets
   assert.equal(cosmeticDefault.blockFloatingVideos, true);
   const cosmeticDisabledVideo = cosmeticResolver.resolveCosmeticSelectorsForHost('example.com', {}, syncSettings, []);
   assert.equal(cosmeticDisabledVideo.blockFloatingVideos, false);
+
+  // 4. Standalone full-screen logger retired; dedicated Live Logger tab shows latest 20 + DevTools link
+  assert.equal(fs.existsSync(path.resolve('src/logger')), false);
+  const optionsHtml = fs.readFileSync(path.resolve('src/options/options.html'), 'utf8');
+  const optionsJs = fs.readFileSync(path.resolve('src/options/options.js'), 'utf8');
+  assert.ok(optionsHtml.includes('data-tab="logger"'));
+  assert.ok(optionsHtml.includes('data-panel="logger"'));
+  assert.ok(optionsHtml.includes('id="dashboard-logger-card"'));
+  assert.ok(optionsHtml.includes('id="dashboard-log-tbody"'));
+  assert.ok(optionsHtml.includes('id="show-full-logger-link"'));
+  assert.ok(optionsJs.includes('.slice(0, 20)'));
+
+  // Validate container tag balance across every HTML page so tabs can never merge
+  for (const rel of ['src/options/options.html', 'src/popup/popup.html', 'src/blocked/blocked.html', 'src/devtools/panel.html']) {
+    const html = fs.readFileSync(path.resolve(rel), 'utf8');
+    for (const tag of ['div', 'section', 'main', 'aside', 'header', 'footer', 'table', 'thead', 'tbody', 'details']) {
+      const opens = (html.match(new RegExp(`<${tag}(?:\\s|>)`, 'gi')) || []).length;
+      const closes = (html.match(new RegExp(`</${tag}>`, 'gi')) || []).length;
+      assert.equal(opens, closes, `${rel}: mismatched <${tag}> (${opens}) vs </${tag}> (${closes})`);
+    }
+  }
 });

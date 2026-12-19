@@ -36,8 +36,8 @@ Shadow Blocker runs natively on Chrome's `declarativeNetRequest` engine with pre
 │  3. Control, Picker, Zapper & Telemetry Layer                              │
 │     • service-worker.js   : Settings sync, alarms, contextMenus, DevTools  │
 │     • zapper.js / picker.js: 1-click Element Zapper & permanent Picker     │
-│     • devtools/panel.html : Chrome DevTools F12 request + cosmetic audit   │
-│     • popup / options / logger : Live stream Logger, sync, regional lists  │
+│     • devtools/panel.html : Chrome DevTools F12 live tracker & cosmetic audit│
+│     • popup / options     : Site modes, sync, regional lists, DevTools link  │
 └────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -97,15 +97,14 @@ Because YouTube aggressively checks for adblock side effects (`net::ERR_BLOCKED_
     - Hides cards containing `Sponsored` or `Ad` badge text.
     - If `.ad-showing` / `.ad-interrupting` / `.ytp-ad-player-overlay` is ever active: mutes audio, clicks visible Skip buttons (`.ytp-skip-ad-button`, `.ytp-ad-skip-button`, `.ytp-ad-skip-button-modern`, `button[class*="skip-ad"]`, `button[aria-label^="Skip"]`, etc.) with synthetic pointer/mouse/click events, gently advances playback (`playbackRate = 8` + seeks once `readyState >= 1` and `duration` is finite), and restores prior `muted` and `playbackRate` once done.
 
-### 5. Interactive Element Zapper, Picker, DevTools Inspector & Live Request Logger (`src/content/`, `src/devtools/`, `src/logger/`)
+### 5. Interactive Element Zapper, Picker & Chrome DevTools Live Tracker (`src/content/`, `src/devtools/`)
 - **Element Zapper (`zapper.js`):** Temporary 1-click removal tool launched via **Zap** in the popup or right-click **Zap Element**—highlights hovered containers in a closed Shadow DOM overlay, supports mouse-wheel depth stepping, deletes elements on click (unlocking stuck `overflow: hidden`), and includes an **Undo** stack without saving permanent rules.
-- **Element Picker (`picker.js`):** Permanent rule builder launched via **Pick** in the popup, **Block Element** context menu, or the DevTools Inspector—supports mouse-wheel/button depth stepping, stable CSS selector generation, live **Preview**, and per-domain persistence.
-- **Chrome DevTools Inspector Panel (`src/devtools/`):** Adds a dedicated **Shadow Blocker** tab in Chrome DevTools (`F12`) combining live per-tab blocked DNR/popup hits with a live DOM cosmetic-rule match audit (`querySelectorAll` hit counts) and 1-click **Block / Allow / Remove CSS** controls.
-- **Live Request Logger (`src/logger/`):** Real-time stream window connected to `service-worker.js` via `chrome.runtime.connect({ name: 'shadow-logger' })`—displays live matched requests across tabs with tab selector, ruleset chips, search, pause/clear controls, and **1-click Block (`||host^`) / Allow (`@@||host^`)** buttons.
+- **Element Picker (`picker.js`):** Permanent rule builder launched via **Pick** in the popup, **Block Element** context menu, or the DevTools panel—supports mouse-wheel/button depth stepping, stable CSS selector generation, live **Preview**, and per-domain persistence.
+- **Chrome DevTools Live Tracker Panel (`src/devtools/`):** Adds a dedicated **Shadow Blocker** tab in Chrome DevTools (`F12`) connected to `service-worker.js` via `chrome.runtime.connect({ name: 'shadow-logger' })`—combines real-time network/popup streaming (Current Tab or All Chrome Tabs, Pause/Resume stream, Clear log), live DOM cosmetic-rule match audits (`querySelectorAll` hit counts), Element Picker launch, and 1-click **Block (`||host^`) / Allow (`@@||host^`) / Delete CSS** controls.
 
 ### 6. Popup, Upgraded Settings Dashboard & Packaging (`src/popup/`, `src/options/`, `build/pack-dist.mjs`, `build/generate-icons.mjs`)
-- **Popup (`src/popup/`):** Global toggle, permanent **Pause on site** + temporary session **Pause once**, **Site Mode Switches** (`No Cosmetic`, `Allow Popups`, `Block 3p Scripts`, `Block 3p Frames`, `Block Fonts`), pending rule-change banner (`[hidden]`-safe) with 1-click **Reload tab**, live **This tab** + `localStorage`-cached **Lifetime** counters, Ads/Privacy/Annoyances/Security switches, **Zap** & **Pick** launchers, collapsible **Developer Match Log**, **Live Logger**, and **Dashboard & Settings** buttons.
-- **Settings & Analytics Dashboard (`src/options/`):** Sidebar-navigated 4-tab UI (**Overview & Shields**, **Filter Lists**, **Allowlist & Rules**, **Diagnostics & Backup**) featuring live `localStorage`-synced KPI counters (Lifetime, Today, 7-Day) with `3s` auto-refresh, a **14-Day Blocking Activity** bar chart (`dd/mm` axis labels and `dd/mm/yy` tooltips), layer & top-domain analytics, feature shield toggles (including floating-video blocking, DNR tracking-header removal, strict cross-origin `Referer` stripping, and bounce-link unwrapping), external filter-list subscriptions with 24h auto-update schedule status, quick presets, regional language lists with browser-locale detection, allowlist & cosmetic search filters, per-site mode override manager, live custom network rule syntax validation with full ABP modifiers, manual cosmetic rule creation, MV3 static/dynamic quota bars, `testMatchOutcome()` URL tester, chunked Chrome Account Sync (`chrome.storage.sync`), JSON backup export/import, and two-step settings reset.
+- **Popup (`src/popup/`):** Global toggle, permanent **Pause on site** + temporary session **Pause once**, **Site Mode Switches** (`No Cosmetic`, `Allow Popups`, `Block 3p Scripts`, `Block 3p Frames`, `Block Fonts`), pending rule-change banner (`[hidden]`-safe) with 1-click **Reload tab**, live **This tab** + `localStorage`-cached **Lifetime** counters, Ads/Privacy/Annoyances/Security switches, **Zap** & **Pick** launchers, collapsible **Developer Match Log** (with link to the **Live Logger** tab), and **Dashboard & Settings** button.
+- **Settings & Analytics Dashboard (`src/options/`):** Sidebar-navigated 5-tab UI (**Overview & Shields**, **Filter Lists**, **Allowlist & Rules**, **Live Logger**, **Diagnostics & Backup**)—featuring live `localStorage`-synced KPI counters (Lifetime, Today, 7-Day) with `3s` auto-refresh, a **14-Day Blocking Activity** bar chart (`dd/mm` axis labels and `dd/mm/yy` tooltips), layer & top-domain analytics, a dedicated **Live Logger** page showing the latest 20 blocked requests/popups with search, Clear, and a **Show Full (DevTools F12) ↗** link, feature shield toggles, external filter-list subscriptions with 24h auto-update schedule status, quick presets, regional language lists with browser-locale detection, allowlist & cosmetic search filters, per-site mode override manager, live custom network rule syntax validation with full ABP modifiers, manual cosmetic rule creation, MV3 static/dynamic quota bars, `testMatchOutcome()` URL tester, chunked Chrome Account Sync (`chrome.storage.sync`), JSON backup export/import, and two-step settings reset.
 - **Asset Tooling:** `generate-icons.mjs` creates crisp 16/32/48/128 px PNG icons using pure Node `zlib` without image dependencies; `pack-dist.mjs` outputs a minimal `dist/` bundle excluding `node_modules`, `.cache`, `build`, `tests`, and dotfiles.
 
 ---
@@ -165,8 +164,7 @@ shadow_blocker/
 │   │   ├── picker.js               # On-demand closed Shadow DOM Element Picker
 │   │   ├── youtube-main.js         # MAIN-world stealth proxy, bait spoof & JSON pruner
 │   │   └── youtube-dom.js          # YouTube sponsored CSS, skip/seek & enforcement guard
-│   ├── devtools/                   # Chrome DevTools (F12) network & cosmetic panel
-│   ├── logger/                     # Live full-stream request logger window
+│   ├── devtools/                   # Chrome DevTools (F12) live tracker & cosmetic audit
 │   ├── popup/                      # Extension action popup UI
 │   └── options/                    # Settings, custom rules, quotas & URL tester
 ├── tests/

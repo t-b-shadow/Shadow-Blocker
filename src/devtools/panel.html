@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Shadow Blocker DevTools Inspector</title>
+  <title>Shadow Blocker DevTools Live Tracker</title>
   <link rel="stylesheet" href="panel.css" />
 </head>
 <body>
@@ -12,29 +12,36 @@
       <div class="dt-brand">
         <img src="../../icons/icon32.png" alt="" class="dt-logo" />
         <div>
-          <h1>Shadow Blocker Inspector</h1>
+          <h1>Shadow Blocker Live Tracker</h1>
           <div class="dt-meta">
             <span id="inspected-host" class="mono">—</span>
             <span id="state-pill" class="badge">Loading...</span>
-            <span id="audit-summary" class="badge-muted">0 matched items</span>
+            <span id="stream-status" class="badge badge-live">Live</span>
+            <span id="audit-summary" class="badge-muted">0 items</span>
           </div>
         </div>
       </div>
       <div class="dt-actions">
-        <button id="refresh-audit-btn" class="btn btn-primary">Refresh Audit</button>
+        <button id="toggle-stream-btn" class="btn btn-secondary">Pause Stream</button>
+        <button id="clear-log-btn" class="btn btn-secondary">Clear Log</button>
+        <button id="refresh-audit-btn" class="btn btn-primary">Refresh Cosmetic Audit</button>
         <button id="devtools-pick-btn" class="btn btn-secondary">Block Element</button>
-        <button id="open-full-logger-btn" class="btn btn-secondary">Global Logger</button>
+        <button id="devtools-options-btn" class="btn btn-secondary">Settings</button>
       </div>
     </header>
 
     <section class="dt-toolbar">
       <div class="dt-filters">
         <button class="chip is-active" data-kind="all">All</button>
-        <button class="chip" data-kind="network">Network Blocked</button>
+        <button class="chip" data-kind="network">Network</button>
         <button class="chip" data-kind="cosmetic">Cosmetic Hidden</button>
         <button class="chip" data-kind="popups">Popups</button>
       </div>
-      <input id="devtools-search" type="search" placeholder="Filter by URL, selector, ruleset, or type..." />
+      <select id="scope-select" aria-label="Log Scope">
+        <option value="tab">Current Tab Only</option>
+        <option value="all">All Chrome Tabs</option>
+      </select>
+      <input id="devtools-search" type="search" placeholder="Filter by URL, CSS selector, tab host, ruleset, or type..." />
       <span id="dt-toast" class="toast" hidden></span>
     </section>
 
@@ -42,15 +49,16 @@
       <table class="dt-table">
         <thead>
           <tr>
+            <th>Time</th>
             <th>Layer</th>
-            <th>Detail / Type</th>
+            <th>Tab / Detail</th>
             <th>Target URL or CSS Selector</th>
             <th>Rule / Hits</th>
             <th>Action</th>
           </tr>
         </thead>
         <tbody id="audit-tbody">
-          <tr><td colspan="5" class="empty">Open or reload an HTTP/HTTPS page and click Refresh Audit.</td></tr>
+          <tr><td colspan="6" class="empty">Waiting for live requests or cosmetic hits on this page...</td></tr>
         </tbody>
       </table>
     </main>

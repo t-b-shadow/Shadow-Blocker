@@ -44,13 +44,13 @@
           <span class="nav-icon">&#9998;</span>
           <span>Allowlist &amp; Rules</span>
         </button>
+        <button class="nav-btn" data-tab="logger">
+          <span class="nav-icon">&#9889;</span>
+          <span>Live Logger</span>
+        </button>
         <button class="nav-btn" data-tab="diagnostics">
           <span class="nav-icon">&#9881;</span>
           <span>Diagnostics &amp; Backup</span>
-        </button>
-        <button class="nav-btn" id="open-logger-nav">
-          <span class="nav-icon">&#9889;</span>
-          <span>Live Request Logger &#8599;</span>
         </button>
       </nav>
 
@@ -441,7 +441,59 @@
         </div>
       </section>
 
-      <!-- TAB 4: DIAGNOSTICS & BACKUP -->
+      <!-- TAB 4: LIVE LOGGER (LATEST 20) -->
+      <section class="tab-panel" data-panel="logger" hidden>
+        <div id="dashboard-logger-card" class="card">
+          <div class="card-head">
+            <div>
+              <h2>Recent Live Logger (Latest 20)</h2>
+              <p class="muted">Live feed of the latest 20 intercepted requests &amp; popup events across tabs.</p>
+            </div>
+            <div class="head-actions">
+              <span id="dashboard-log-count" class="badge-muted">Latest 0 / 20</span>
+              <button id="logger-clear-btn" class="btn btn-secondary" type="button">Clear</button>
+              <a id="show-full-logger-link" href="#devtools-guide-card" class="btn btn-primary link-btn" title="Open full live tracker inside Chrome DevTools (F12)">Show Full (DevTools F12) &#8599;</a>
+            </div>
+          </div>
+
+          <div class="dash-log-toolbar">
+            <input id="logger-search" type="search" placeholder="Filter latest 20 logs by host, type, rule, or URL..." />
+          </div>
+
+          <div class="dash-log-wrap">
+            <table class="dash-log-table">
+              <thead>
+                <tr>
+                  <th>Time</th>
+                  <th>Tab Host</th>
+                  <th>Type</th>
+                  <th>Rule</th>
+                  <th>URL</th>
+                </tr>
+              </thead>
+              <tbody id="dashboard-log-tbody">
+                <tr><td colspan="5" class="muted">Waiting for matched requests... Browse a tab or open DevTools (F12) for the full stream.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div id="devtools-guide-card" class="card">
+          <div class="card-head">
+            <div>
+              <h2>Full Live Tracker in Chrome DevTools (F12)</h2>
+              <p class="muted">For unlimited per-tab history, Pause/Resume streaming, DOM cosmetic audit, and 1-click Allow/Block controls, use Chrome DevTools.</p>
+            </div>
+            <span class="badge-muted">DevTools Panel</span>
+          </div>
+          <p class="muted">
+            Press <kbd>F12</kbd> (<kbd>Ctrl+Shift+I</kbd> on Windows/Linux or <kbd>Cmd+Option+I</kbd> on macOS) on any tab, then click the <strong>Shadow Blocker</strong> tab (under <code>&gt;&gt;</code> if hidden).
+          </p>
+          <p class="muted-xs">Chrome blocks extensions from opening <code>devtools://</code> tabs automatically via script links, so press <kbd>F12</kbd> or Right-Click &rarr; <em>Inspect</em> on the page you want to debug.</p>
+        </div>
+      </section>
+
+      <!-- TAB 5: DIAGNOSTICS & BACKUP -->
       <section class="tab-panel" data-panel="diagnostics" hidden>
         <div class="card">
           <h2>Chrome MV3 Rule Quotas</h2>

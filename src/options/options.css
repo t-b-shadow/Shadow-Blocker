@@ -131,6 +131,7 @@ body {
   gap: 10px;
   width: 100%;
   text-align: left;
+  text-decoration: none;
   background: transparent;
   border: 1px solid transparent;
   color: var(--muted);
@@ -853,6 +854,100 @@ textarea:focus {
 .chip-btn:disabled {
   opacity: 0.55;
   cursor: default;
+}
+
+.link-btn {
+  text-decoration: none;
+}
+
+.dash-log-toolbar {
+  margin-bottom: 10px;
+}
+
+.dash-log-wrap {
+  max-height: 480px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--bg);
+}
+
+.dash-log-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.dash-log-table th {
+  position: sticky;
+  top: 0;
+  background: #111827;
+  color: var(--muted);
+  text-align: left;
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--border);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.dash-log-table td {
+  padding: 6px 10px;
+  border-bottom: 1px solid rgba(51, 65, 85, 0.55);
+  vertical-align: middle;
+}
+
+.dash-log-table tr:last-child td {
+  border-bottom: none;
+}
+
+.dash-log-time {
+  color: var(--muted);
+  font-family: ui-monospace, monospace;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.dash-log-url {
+  max-width: 420px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: ui-monospace, monospace;
+  font-size: 11px;
+  color: #cbd5e1;
+}
+
+.dash-log-rule {
+  display: inline-block;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 600;
+  background: rgba(99, 102, 241, 0.18);
+  color: #c7d2fe;
+  white-space: nowrap;
+}
+
+.dash-log-rule.is-security,
+.dash-log-rule.is-ads {
+  background: rgba(244, 63, 94, 0.16);
+  color: #fecdd3;
+}
+
+.dash-log-rule.is-privacy {
+  background: rgba(56, 189, 248, 0.16);
+  color: #bae6fd;
+}
+
+.dash-log-rule.is-popups {
+  background: rgba(245, 158, 11, 0.18);
+  color: #fde68a;
+}
+
+.card.is-highlighted {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.28);
+  transition: border-color 180ms ease, box-shadow 180ms ease;
 }
 
 @media (max-width: 860px) {

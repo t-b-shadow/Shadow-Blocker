@@ -436,3 +436,20 @@ h1 {
   opacity: 0.45;
   cursor: not-allowed;
 }
+
+.dev-log-footer {
+  margin-top: 7px;
+  padding-top: 6px;
+  border-top: 1px solid #334155;
+  display: flex;
+  justify-content: flex-end;
+}
+
+.dev-log-footer .btn-link {
+  color: #7dd3fc;
+  text-decoration: none;
+}
+
+.dev-log-footer .btn-link:hover {
+  text-decoration: underline;
+}

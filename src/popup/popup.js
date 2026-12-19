@@ -16,7 +16,7 @@ const reloadBanner = document.getElementById('reload-banner');
 const reloadTabBtn = document.getElementById('reload-tab-btn');
 const logCountEl = document.getElementById('log-count');
 const logListEl = document.getElementById('log-list');
-const loggerBtn = document.getElementById('logger-btn');
+const openDashboardLoggerLink = document.getElementById('open-dashboard-logger-link');
 const optionsBtn = document.getElementById('options-btn');
 const rulesetToggles = [...document.querySelectorAll('input[data-ruleset]')];
 const policyButtons = [...document.querySelectorAll('.policy-pill[data-policy]')];
@@ -194,8 +194,9 @@ pickerBtn.addEventListener('click', async () => {
   window.close();
 });
 
-loggerBtn.addEventListener('click', () => {
-  chrome.tabs.create({ url: chrome.runtime.getURL('src/logger/logger.html') });
+openDashboardLoggerLink.addEventListener('click', (e) => {
+  e.preventDefault();
+  chrome.tabs.create({ url: chrome.runtime.getURL('src/options/options.html#logger') });
 });
 
 for (const btn of policyButtons) {

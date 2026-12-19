@@ -27,14 +27,17 @@ const TAB_TITLES = {
     title: 'Allowlist & Custom Rules',
     subtitle: 'Manage paused sites, custom network blocks/allows, and per-domain cosmetic CSS rules.',
   },
+  logger: {
+    title: 'Live Logger',
+    subtitle: 'Latest 20 blocked requests and popups across tabs, plus Chrome DevTools full-stream guide.',
+  },
   diagnostics: {
     title: 'Diagnostics & Backup',
-    subtitle: 'Chrome MV3 quota usage, URL match testing, and JSON configuration backup/restore.',
+    subtitle: 'Chrome MV3 quota usage, URL match testing, Chrome Sync, and JSON configuration backup/restore.',
   },
 };
 
 const navButtons = [...document.querySelectorAll('.nav-btn[data-tab]')];
-const openLoggerNav = document.getElementById('open-logger-nav');
 const tabPanels = [...document.querySelectorAll('.tab-panel[data-panel]')];
 const pageTitle = document.getElementById('page-title');
 const pageSubtitle = document.getElementById('page-subtitle');
@@ -61,6 +64,11 @@ const rulesetToggles = [...document.querySelectorAll('input[data-ruleset]')];
 const featureToggles = [...document.querySelectorAll('input[data-feature]')];
 const statsBreakdown = document.getElementById('stats-breakdown');
 const topDomainsList = document.getElementById('top-domains-list');
+const dashboardLogCount = document.getElementById('dashboard-log-count');
+const loggerSearch = document.getElementById('logger-search');
+const loggerClearBtn = document.getElementById('logger-clear-btn');
+const showFullLoggerLink = document.getElementById('show-full-logger-link');
+const dashboardLogTbody = document.getElementById('dashboard-log-tbody');
 
 const metaGeneratedAt = document.getElementById('meta-generated-at');
 const builtinListsGrid = document.getElementById('builtin-lists-grid');
@@ -100,9 +108,92 @@ const resetAllBtn = document.getElementById('reset-all-btn');
 
 let currentState = null;
 let activeTab = 'overview';
+let dashboardLogs = [];
 let toastTimer = null;
 let resetArmed = false;
 let resetArmTimer = null;
+
+function formatLogTime(ts) {
+  const d = new Date(ts);
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  const ss = String(d.getSeconds()).padStart(2, '0');
+  return `${hh}:${mm}:${ss}`;
+}
+
+function renderDashboardLogs(entries) {
+  if (!dashboardLogTbody || !dashboardLogCount) return;
+  const rawLatest = Array.isArray(entries) ? entries.slice(0, 20) : [];
+  const query = loggerSearch ? loggerSearch.value.trim().toLowerCase() : '';
+  const latest = query
+    ? rawLatest.filter((e) => `${e.tabHost || ''} ${e.type || ''} ${e.rulesetId || ''} ${e.url || ''}`.toLowerCase().includes(query))
+    : rawLatest;
+
+  dashboardLogCount.textContent = `Latest ${rawLatest.length} / 20`;
+  dashboardLogTbody.textContent = '';
+
+  if (latest.length === 0) {
+    const tr = document.createElement('tr');
+    const td = document.createElement('td');
+    td.colSpan = 5;
+    td.className = 'muted';
+    td.textContent = rawLatest.length === 0
+      ? 'Waiting for matched requests... Browse a tab or open DevTools (F12) for the full stream.'
+      : 'No entries among the latest 20 match your search.';
+    tr.appendChild(td);
+    dashboardLogTbody.appendChild(tr);
+    return;
+  }
+
+  for (const entry of latest) {
+    const tr = document.createElement('tr');
+
+    const tdTime = document.createElement('td');
+    tdTime.className = 'dash-log-time';
+    tdTime.textContent = formatLogTime(entry.timestamp || Date.now());
+
+    const tdHost = document.createElement('td');
+    tdHost.className = 'mono';
+    tdHost.textContent = entry.tabHost || (entry.tabId >= 0 ? `Tab ${entry.tabId}` : 'background');
+
+    const tdType = document.createElement('td');
+    tdType.textContent = entry.type || 'request';
+
+    const tdRule = document.createElement('td');
+    const badge = document.createElement('span');
+    badge.className = `dash-log-rule is-${entry.rulesetId || 'dynamic'}`;
+    badge.textContent = `${entry.rulesetId || 'dynamic'}${entry.ruleId ? ` #${entry.ruleId}` : ''}`;
+    tdRule.appendChild(badge);
+
+    const tdUrl = document.createElement('td');
+    tdUrl.className = 'dash-log-url';
+    tdUrl.textContent = entry.url || '';
+    tdUrl.title = entry.url || '';
+
+    tr.append(tdTime, tdHost, tdType, tdRule, tdUrl);
+    dashboardLogTbody.appendChild(tr);
+  }
+}
+
+function connectDashboardLogger() {
+  if (!chrome.runtime?.connect) return;
+  const port = chrome.runtime.connect({ name: 'shadow-logger' });
+  port.onMessage.addListener((msg) => {
+    if (msg?.type === 'INIT_SNAPSHOT') {
+      dashboardLogs = Array.isArray(msg.entries) ? msg.entries.slice(0, 20) : [];
+      renderDashboardLogs(dashboardLogs);
+    } else if (msg?.type === 'NEW_LOG' && msg.entry) {
+      dashboardLogs = [msg.entry, ...dashboardLogs].slice(0, 20);
+      renderDashboardLogs(dashboardLogs);
+    } else if (msg?.type === 'LOGS_CLEARED') {
+      dashboardLogs = [];
+      renderDashboardLogs(dashboardLogs);
+    }
+  });
+  port.onDisconnect.addListener(() => {
+    setTimeout(connectDashboardLogger, 1500);
+  });
+}
 
 function flashToast(text = 'Saved', isError = false) {
   saveStatus.textContent = text;
@@ -305,6 +396,10 @@ function renderOverview(data) {
   }
 
   renderStatsSection(stats);
+  if (dashboardLogs.length === 0 && Array.isArray(data.recentLogs)) {
+    dashboardLogs = data.recentLogs.slice(0, 20);
+    renderDashboardLogs(dashboardLogs);
+  }
 }
 
 const regionalPresetsList = document.getElementById('regional-presets-list');
@@ -715,13 +810,61 @@ async function saveSettingsObject(nextSettings, toastMsg = 'Saved & Synced') {
   }
 }
 
+function focusCardById(cardId) {
+  const el = document.getElementById(cardId);
+  if (!el) return;
+  el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  el.classList.add('is-highlighted');
+  setTimeout(() => {
+    el.classList.remove('is-highlighted');
+  }, 1600);
+}
+
+function handleHashRoute(rawHash) {
+  const hash = (rawHash || '').replace(/^#/, '');
+  if (!hash) return;
+  if (hash === 'dashboard-logger-card') {
+    switchTab('logger');
+    focusCardById('dashboard-logger-card');
+    return;
+  }
+  if (hash === 'devtools-guide-card') {
+    switchTab('logger');
+    focusCardById('devtools-guide-card');
+    return;
+  }
+  switchTab(hash);
+}
+
 // Navigation
 for (const btn of navButtons) {
   btn.addEventListener('click', () => switchTab(btn.dataset.tab));
 }
-openLoggerNav.addEventListener('click', () => {
-  chrome.tabs.create({ url: chrome.runtime.getURL('src/logger/logger.html') });
-});
+
+if (loggerSearch) {
+  loggerSearch.addEventListener('input', () => renderDashboardLogs(dashboardLogs));
+}
+
+if (loggerClearBtn) {
+  loggerClearBtn.addEventListener('click', async () => {
+    dashboardLogs = [];
+    renderDashboardLogs(dashboardLogs);
+    try {
+      await sendMessage({ type: 'CLEAR_GLOBAL_LOGS' });
+      flashToast('Live logger cleared');
+    } catch (err) {
+      flashToast(err.message, true);
+    }
+  });
+}
+
+if (showFullLoggerLink) {
+  showFullLoggerLink.addEventListener('click', (e) => {
+    e.preventDefault();
+    focusCardById('devtools-guide-card');
+    flashToast('Press F12 -> Shadow Blocker tab in Chrome DevTools for the full stream');
+  });
+}
 
 // Global, Layer & Feature switches
 globalToggle.addEventListener('change', async () => {
@@ -1027,10 +1170,10 @@ resetAllBtn.addEventListener('click', async () => {
 // Hydrate dashboard immediately from localStorage, honor hash tab, and auto-refresh stats
 renderStatsSection(readLocalLifetimeStats());
 if (location.hash) {
-  switchTab(location.hash.slice(1));
+  handleHashRoute(location.hash);
 }
 window.addEventListener('hashchange', () => {
-  if (location.hash) switchTab(location.hash.slice(1));
+  if (location.hash) handleHashRoute(location.hash);
 });
 
 setInterval(async () => {
@@ -1051,4 +1194,5 @@ setInterval(async () => {
   }
 }, 3000);
 
+connectDashboardLogger();
 void loadOptions();

@@ -1,18 +1,25 @@
 const inspectedHostEl = document.getElementById('inspected-host');
 const statePillEl = document.getElementById('state-pill');
+const streamStatusEl = document.getElementById('stream-status');
 const auditSummaryEl = document.getElementById('audit-summary');
+const toggleStreamBtn = document.getElementById('toggle-stream-btn');
+const clearLogBtn = document.getElementById('clear-log-btn');
 const refreshAuditBtn = document.getElementById('refresh-audit-btn');
 const devtoolsPickBtn = document.getElementById('devtools-pick-btn');
-const openFullLoggerBtn = document.getElementById('open-full-logger-btn');
+const devtoolsOptionsBtn = document.getElementById('devtools-options-btn');
 const filterChips = [...document.querySelectorAll('.chip[data-kind]')];
+const scopeSelect = document.getElementById('scope-select');
 const devtoolsSearch = document.getElementById('devtools-search');
 const dtToastEl = document.getElementById('dt-toast');
 const auditTbody = document.getElementById('audit-tbody');
 
 let activeKind = 'all';
-let combinedRows = [];
+let streamEntries = [];
+let cosmeticRows = [];
+let streamPaused = false;
 let currentHostname = '';
 let toastTimer = null;
+let port = null;
 
 function flashToast(text) {
   dtToastEl.textContent = text;
@@ -21,6 +28,15 @@ function flashToast(text) {
   toastTimer = setTimeout(() => {
     dtToastEl.hidden = true;
   }, 2200);
+}
+
+function formatTime(ts) {
+  if (!ts) return 'DOM';
+  const d = new Date(ts);
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  const ss = String(d.getSeconds()).padStart(2, '0');
+  return `${hh}:${mm}:${ss}`;
 }
 
 function evalInPage(expr) {
@@ -58,6 +74,7 @@ async function auditCosmeticMatches(cosmeticInfo) {
   const matched = await evalInPage(expr);
   if (!Array.isArray(matched)) return [];
   return matched.map((item) => ({
+    timestamp: null,
     kind: 'cosmetic',
     detail: customSet.has(item.s) ? 'custom CSS' : 'domain CSS',
     target: item.s,
@@ -85,30 +102,63 @@ function makeActionBtn(label, extraClass, onClick) {
   return btn;
 }
 
+function mapStreamEntry(entry) {
+  let host = entry.requestHost || '';
+  if (!host && entry.url) {
+    try {
+      host = new URL(entry.url).hostname;
+    } catch {
+      host = '';
+    }
+  }
+  const tabLabel = entry.tabHost || (entry.tabId >= 0 ? `Tab ${entry.tabId}` : 'background');
+  return {
+    timestamp: entry.timestamp || Date.now(),
+    tabId: entry.tabId,
+    kind: entry.rulesetId === 'popups' ? 'popups' : 'network',
+    detail: `${tabLabel} · ${entry.type || 'request'}`,
+    target: entry.url,
+    ruleLabel: entry.ruleId ? `${entry.rulesetId} #${entry.ruleId}` : entry.rulesetId,
+    host,
+  };
+}
+
 function renderRows() {
+  const inspectedTabId = chrome.devtools.inspectedWindow.tabId;
+  const scope = scopeSelect.value;
   const query = devtoolsSearch.value.trim().toLowerCase();
-  const visible = combinedRows.filter((row) => {
+
+  const netRows = streamEntries
+    .filter((entry) => scope === 'all' || entry.tabId === inspectedTabId)
+    .map(mapStreamEntry);
+
+  const combined = [...netRows, ...cosmeticRows];
+  const visible = combined.filter((row) => {
     if (activeKind !== 'all' && row.kind !== activeKind) return false;
     if (!query) return true;
     return `${row.kind} ${row.detail} ${row.target} ${row.ruleLabel}`.toLowerCase().includes(query);
   });
 
-  auditSummaryEl.textContent = `${visible.length} item${visible.length === 1 ? '' : 's'} shown`;
+  auditSummaryEl.textContent = `${visible.length} item${visible.length === 1 ? '' : 's'}`;
   auditTbody.textContent = '';
 
   if (visible.length === 0) {
     const tr = document.createElement('tr');
     const td = document.createElement('td');
-    td.colSpan = 5;
+    td.colSpan = 6;
     td.className = 'empty';
-    td.textContent = 'No blocked requests or matched cosmetic rules recorded on this page yet.';
+    td.textContent = 'No live requests or matched cosmetic rules recorded yet.';
     tr.appendChild(td);
     auditTbody.appendChild(tr);
     return;
   }
 
-  for (const row of visible) {
+  for (const row of visible.slice(0, 300)) {
     const tr = document.createElement('tr');
+
+    const tdTime = document.createElement('td');
+    tdTime.className = 'cell-time';
+    tdTime.textContent = formatTime(row.timestamp);
 
     const tdLayer = document.createElement('td');
     const pill = document.createElement('span');
@@ -158,9 +208,29 @@ function renderRows() {
       tdAct.textContent = '—';
     }
 
-    tr.append(tdLayer, tdDetail, tdTarget, tdRule, tdAct);
+    tr.append(tdTime, tdLayer, tdDetail, tdTarget, tdRule, tdAct);
     auditTbody.appendChild(tr);
   }
+}
+
+function connectStream() {
+  port = chrome.runtime.connect({ name: 'shadow-logger' });
+  port.onMessage.addListener((msg) => {
+    if (msg?.type === 'INIT_SNAPSHOT') {
+      streamEntries = Array.isArray(msg.entries) ? msg.entries : [];
+      renderRows();
+    } else if (msg?.type === 'NEW_LOG' && !streamPaused && msg.entry) {
+      streamEntries.unshift(msg.entry);
+      if (streamEntries.length > 400) streamEntries.length = 400;
+      renderRows();
+    } else if (msg?.type === 'LOGS_CLEARED') {
+      streamEntries = [];
+      renderRows();
+    }
+  });
+  port.onDisconnect.addListener(() => {
+    setTimeout(connectStream, 1000);
+  });
 }
 
 async function refreshAudit() {
@@ -193,26 +263,26 @@ async function refreshAudit() {
     statePillEl.textContent = 'Shields Active';
   }
 
-  const netRows = (res.entries || []).map((entry) => {
-    let host = '';
-    try {
-      host = new URL(entry.url).hostname;
-    } catch {
-      host = '';
-    }
-    return {
-      kind: entry.rulesetId === 'popups' ? 'popups' : 'network',
-      detail: entry.type || 'request',
-      target: entry.url,
-      ruleLabel: entry.ruleId ? `${entry.rulesetId} #${entry.ruleId}` : entry.rulesetId,
-      host,
-    };
-  });
-
-  const cosmeticRows = await auditCosmeticMatches(res.cosmetic);
-  combinedRows = [...netRows, ...cosmeticRows];
+  cosmeticRows = await auditCosmeticMatches(res.cosmetic);
   renderRows();
 }
+
+toggleStreamBtn.addEventListener('click', () => {
+  streamPaused = !streamPaused;
+  streamStatusEl.textContent = streamPaused ? 'Paused' : 'Live';
+  streamStatusEl.classList.toggle('is-paused', streamPaused);
+  toggleStreamBtn.textContent = streamPaused ? 'Resume Stream' : 'Pause Stream';
+});
+
+clearLogBtn.addEventListener('click', async () => {
+  streamEntries = [];
+  renderRows();
+  try {
+    await chrome.runtime.sendMessage({ type: 'CLEAR_GLOBAL_LOGS' });
+  } catch {
+    // Ignore
+  }
+});
 
 refreshAuditBtn.addEventListener('click', () => {
   void refreshAudit();
@@ -232,8 +302,8 @@ devtoolsPickBtn.addEventListener('click', async () => {
   }
 });
 
-openFullLoggerBtn.addEventListener('click', () => {
-  chrome.tabs.create({ url: chrome.runtime.getURL('src/logger/logger.html') });
+devtoolsOptionsBtn.addEventListener('click', () => {
+  chrome.runtime.openOptionsPage();
 });
 
 for (const chip of filterChips) {
@@ -245,6 +315,7 @@ for (const chip of filterChips) {
   });
 }
 
+scopeSelect.addEventListener('change', renderRows);
 devtoolsSearch.addEventListener('input', renderRows);
 
 if (chrome.devtools?.network?.onNavigated) {
@@ -253,4 +324,5 @@ if (chrome.devtools?.network?.onNavigated) {
   });
 }
 
+connectStream();
 void refreshAudit();
