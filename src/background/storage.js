@@ -1,4 +1,4 @@
-export const STATIC_RULESET_IDS = ['ads', 'privacy', 'annoyances', 'redirects'];
+export const STATIC_RULESET_IDS = ['ads', 'privacy', 'annoyances', 'security', 'redirects'];
 
 export const RULE_PRIORITY = {
   ALLOWLIST: 10000000,
@@ -22,6 +22,10 @@ export const DEFAULT_FEATURES = {
   youtubeAutoSkip: true,
   unlockCookieScroll: true,
   showBadgeCount: true,
+  proceduralCosmetic: true,
+  popupBlocker: true,
+  blockNotifications: true,
+  distractionControl: true,
 };
 
 export const DEFAULT_SETTINGS = {
@@ -30,6 +34,7 @@ export const DEFAULT_SETTINGS = {
     ads: true,
     privacy: true,
     annoyances: true,
+    security: true,
   },
   features: { ...DEFAULT_FEATURES },
   allowlistedDomains: [],
@@ -43,8 +48,10 @@ export const DEFAULT_STATS = {
     ads: 0,
     privacy: 0,
     annoyances: 0,
+    security: 0,
     redirects: 0,
     dynamic: 0,
+    popups: 0,
   },
   dailyHistory: {},
   topDomains: {},
@@ -120,6 +127,7 @@ export function sanitizeSettings(raw) {
     ads: input.enabledRulesets?.ads !== false,
     privacy: input.enabledRulesets?.privacy !== false,
     annoyances: input.enabledRulesets?.annoyances !== false,
+    security: input.enabledRulesets?.security !== false,
   };
 
   const features = {
@@ -128,6 +136,10 @@ export function sanitizeSettings(raw) {
     youtubeAutoSkip: input.features?.youtubeAutoSkip !== false,
     unlockCookieScroll: input.features?.unlockCookieScroll !== false,
     showBadgeCount: input.features?.showBadgeCount !== false,
+    proceduralCosmetic: input.features?.proceduralCosmetic !== false,
+    popupBlocker: input.features?.popupBlocker !== false,
+    blockNotifications: input.features?.blockNotifications !== false,
+    distractionControl: input.features?.distractionControl !== false,
   };
 
   const allowlistedDomains = [...new Set(
@@ -205,8 +217,10 @@ export function sanitizeStats(raw) {
     ads: Number(input.byRuleset?.ads) || 0,
     privacy: Number(input.byRuleset?.privacy) || 0,
     annoyances: Number(input.byRuleset?.annoyances) || 0,
+    security: Number(input.byRuleset?.security) || 0,
     redirects: Number(input.byRuleset?.redirects) || 0,
     dynamic: Number(input.byRuleset?.dynamic) || 0,
+    popups: Number(input.byRuleset?.popups) || 0,
   };
 
   const dailyHistory = {};

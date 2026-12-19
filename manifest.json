@@ -48,6 +48,28 @@
     },
     {
       "matches": [
+        "<all_urls>"
+      ],
+      "js": [
+        "src/content/popup-guard.js",
+        "src/content/distraction-guard.js"
+      ],
+      "world": "MAIN",
+      "run_at": "document_start",
+      "all_frames": true
+    },
+    {
+      "matches": [
+        "<all_urls>"
+      ],
+      "js": [
+        "src/content/procedural.js"
+      ],
+      "run_at": "document_end",
+      "all_frames": true
+    },
+    {
+      "matches": [
         "*://*.youtube.com/*",
         "*://youtube.com/*"
       ],
@@ -88,6 +110,11 @@
         "path": "rulesets/annoyances.json"
       },
       {
+        "id": "security",
+        "enabled": true,
+        "path": "rulesets/security.json"
+      },
+      {
         "id": "redirects",
         "enabled": true,
         "path": "rulesets/redirects.json"
@@ -97,7 +124,8 @@
   "web_accessible_resources": [
     {
       "resources": [
-        "resources/*"
+        "resources/*",
+        "src/blocked/*"
       ],
       "matches": [
         "<all_urls>"

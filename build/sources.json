@@ -51,6 +51,30 @@
           "url": "https://easylist-downloads.adblockplus.org/fanboy-notifications.txt"
         }
       ]
+    },
+    "security": {
+      "rulesetId": "security",
+      "idOffset": 400000,
+      "maxNumberOfRules": 45000,
+      "maxNumberOfRegexpRules": 0,
+      "maxNumberOfUnsafeRules": 500,
+      "lists": [
+        {
+          "id": 6,
+          "name": "URLHaus Malware Filter",
+          "url": "https://malware-filter.gitlab.io/malware-filter/urlhaus-filter-agh.txt"
+        },
+        {
+          "id": 7,
+          "name": "Phishing Filter",
+          "url": "https://malware-filter.gitlab.io/malware-filter/phishing-filter-agh.txt"
+        },
+        {
+          "id": 8,
+          "name": "NoCoin Cryptominer List",
+          "url": "https://raw.githubusercontent.com/hoshsadiq/adblock-nocoin-list/master/nocoin.txt"
+        }
+      ]
     }
   }
 }

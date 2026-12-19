@@ -216,6 +216,7 @@ export async function syncEnabledStaticRulesets(settings) {
     if (settings.enabledRulesets.ads) enableRulesetIds.push('ads');
     if (settings.enabledRulesets.privacy) enableRulesetIds.push('privacy');
     if (settings.enabledRulesets.annoyances) enableRulesetIds.push('annoyances');
+    if (settings.enabledRulesets.security) enableRulesetIds.push('security');
     if (settings.enabledRulesets.ads || settings.enabledRulesets.privacy) {
       enableRulesetIds.push('redirects');
     }

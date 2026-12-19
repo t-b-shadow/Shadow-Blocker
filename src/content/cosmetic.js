@@ -5,6 +5,8 @@
 
   const STYLE_ID = 'shadow-blocker-cosmetic-domain';
   const CUSTOM_STYLE_ID = 'shadow-blocker-cosmetic-custom';
+  const DISTRACTION_STYLE_ID = 'shadow-blocker-distractions';
+
   const COOKIE_MODAL_PROBE_SELECTOR = [
     '#onetrust-consent-sdk',
     '#CybotCookiebotDialog',
@@ -13,6 +15,18 @@
     '#didomi-host',
     '.truste_overlay',
   ].join(',');
+
+  const DISTRACTION_SELECTORS = [
+    '.smartbanner',
+    '.smart-banner',
+    '[id*="open-in-app" i]',
+    '[class*="open-in-app" i]',
+    '#_hj_feedback_container',
+    '.hj-widget',
+    '.fb_dialog',
+    '[id*="newsletter-modal" i]',
+    '[class*="newsletter-popup" i]',
+  ];
 
   function attachStyle(id, cssText) {
     if (!cssText) return;
@@ -70,12 +84,31 @@
   chrome.runtime.sendMessage(
     { type: 'GET_COSMETIC_RULES', hostname: location.hostname },
     (response) => {
-      if (chrome.runtime.lastError || !response?.ok || !response.active) {
+      if (chrome.runtime.lastError || !response?.ok) {
+        return;
+      }
+
+      window.dispatchEvent(
+        new CustomEvent('__shadowBlockerPageConfig', {
+          detail: {
+            active: Boolean(response.active),
+            popupBlocker: response.popupBlocker !== false,
+            blockNotifications: response.blockNotifications !== false,
+            distractionControl: response.distractionControl !== false,
+          },
+        }),
+      );
+
+      if (!response.active) {
         return;
       }
 
       if (Array.isArray(response.selectors) && response.selectors.length > 0) {
         attachStyle(STYLE_ID, buildHideCss(response.selectors));
+      }
+
+      if (response.distractionControl) {
+        attachStyle(DISTRACTION_STYLE_ID, buildHideCss(DISTRACTION_SELECTORS));
       }
 
       if (response.unlockCookieScroll) {
@@ -89,6 +122,16 @@
       }
     },
   );
+
+  window.addEventListener('__shadowBlockerClientBlock', (event) => {
+    const detail = event?.detail;
+    if (!detail?.url) return;
+    chrome.runtime.sendMessage({
+      type: 'RECORD_CLIENT_BLOCK',
+      category: detail.category || 'popups',
+      url: detail.url,
+    });
+  });
 
   chrome.runtime.onMessage.addListener((message) => {
     if (message?.type === 'APPLY_COSMETIC_SELECTOR' && message.selector) {

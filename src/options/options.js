@@ -235,6 +235,8 @@ function renderStatsSection(stats) {
     ads: 'Ads & Banners',
     privacy: 'Trackers & Privacy',
     annoyances: 'Cookie & Annoyances',
+    security: 'Malware, Phishing & Miners',
+    popups: 'Blocked Popups & Popunders',
     redirects: 'Stealth Stubs & Redirects',
     dynamic: 'Custom & Subscription Rules',
   };

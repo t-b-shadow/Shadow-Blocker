@@ -240,6 +240,268 @@ export function extractCosmeticRules(taggedFilterTexts) {
 }
 
 /**
+ * Parses a balanced argument starting at the opening '(' index `openIdx`.
+ * Returns `{ arg, endIdx }` or null if unbalanced.
+ */
+function readBalancedParens(str, openIdx) {
+  if (str[openIdx] !== '(') return null;
+  let depth = 0;
+  let quote = null;
+  for (let i = openIdx; i < str.length; i += 1) {
+    const ch = str[i];
+    if (quote) {
+      if (ch === '\\' && i + 1 < str.length) {
+        i += 1;
+        continue;
+      }
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === '(') {
+      depth += 1;
+    } else if (ch === ')') {
+      depth -= 1;
+      if (depth === 0) {
+        return { arg: str.slice(openIdx + 1, i), endIdx: i };
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Validates and normalizes a text matcher (literal substring or `/regex/flags`).
+ */
+function parseTextPattern(raw) {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith('/') && trimmed.lastIndexOf('/') > 0) {
+    const lastSlash = trimmed.lastIndexOf('/');
+    const pattern = trimmed.slice(1, lastSlash);
+    const flags = trimmed.slice(lastSlash + 1);
+    try {
+      new RegExp(pattern, flags);
+      return { isRegex: true, pattern, flags };
+    } catch {
+      return null;
+    }
+  }
+  const unquoted = (
+    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+    (trimmed.startsWith("'") && trimmed.endsWith("'"))
+  )
+    ? trimmed.slice(1, -1)
+    : trimmed;
+  return unquoted ? { isRegex: false, text: unquoted } : null;
+}
+
+const PROC_OP_NAMES = [':has-text(', ':-abp-contains(', ':upward(', ':matches-css(', ':remove(', ':has(', ':-abp-has('];
+
+/**
+ * Parses a procedural selector body into `{ baseSelector, ops }` or null if unsupported.
+ */
+export function parseProceduralSelector(rawBody) {
+  const body = rawBody?.trim();
+  if (!body || body.length > 500) return null;
+
+  // Find earliest procedural token index
+  let firstIdx = -1;
+  for (const tok of PROC_OP_NAMES) {
+    const idx = body.indexOf(tok);
+    if (idx !== -1 && (firstIdx === -1 || idx < firstIdx)) {
+      firstIdx = idx;
+    }
+  }
+  if (firstIdx <= 0) return null;
+
+  const baseSelector = body.slice(0, firstIdx).trim();
+  if (!baseSelector || baseSelector.endsWith('>') || baseSelector.endsWith('+')) {
+    return null;
+  }
+
+  let cursor = firstIdx;
+  const ops = [];
+
+  while (cursor < body.length) {
+    const rest = body.slice(cursor);
+    const matchedTok = PROC_OP_NAMES.find((tok) => rest.startsWith(tok));
+    if (!matchedTok) return null;
+
+    const openIdx = cursor + matchedTok.length - 1;
+    const balanced = readBalancedParens(body, openIdx);
+    if (!balanced) return null;
+
+    const arg = balanced.arg.trim();
+    if (matchedTok === ':has-text(' || matchedTok === ':-abp-contains(') {
+      const matcher = parseTextPattern(arg);
+      if (!matcher) return null;
+      ops.push({ type: 'has-text', matcher });
+    } else if (matchedTok === ':upward(') {
+      if (/^\d+$/.test(arg)) {
+        const steps = Number(arg);
+        if (steps < 1 || steps > 15) return null;
+        ops.push({ type: 'upward', steps });
+      } else if (arg) {
+        ops.push({ type: 'upward', selector: arg });
+      } else {
+        return null;
+      }
+    } else if (matchedTok === ':remove(') {
+      ops.push({ type: 'remove' });
+    } else if (matchedTok === ':matches-css(') {
+      const colonIdx = arg.indexOf(':');
+      if (colonIdx <= 0) return null;
+      ops.push({
+        type: 'matches-css',
+        prop: arg.slice(0, colonIdx).trim(),
+        value: arg.slice(colonIdx + 1).trim(),
+      });
+    } else if (matchedTok === ':has(' || matchedTok === ':-abp-has(') {
+      const innerTextIdx = arg.indexOf(':has-text(') !== -1
+        ? arg.indexOf(':has-text(')
+        : arg.indexOf(':-abp-contains(');
+      if (innerTextIdx !== -1) {
+        const innerSel = arg.slice(0, innerTextIdx).trim();
+        const innerOpen = arg.indexOf('(', innerTextIdx);
+        const innerBal = readBalancedParens(arg, innerOpen);
+        if (!innerSel || !innerBal || innerBal.endIdx !== arg.length - 1) return null;
+        const matcher = parseTextPattern(innerBal.arg);
+        if (!matcher) return null;
+        ops.push({ type: 'has', selector: innerSel, matcher });
+      } else if (arg && !UNSUPPORTED_COSMETIC_PATTERN.test(arg)) {
+        ops.push({ type: 'has', selector: arg });
+      } else {
+        return null;
+      }
+    }
+
+    cursor = balanced.endIdx + 1;
+  }
+
+  return ops.length > 0 ? { baseSelector, ops } : null;
+}
+
+const CURATED_SOCIAL_PROCEDURAL = {
+  'x.com': [
+    {
+      baseSelector: 'div[data-testid="cellInnerDiv"]',
+      ops: [{ type: 'has', selector: 'span', matcher: { isRegex: true, pattern: '^(?:Ad|Promoted)$', flags: '' } }],
+    },
+  ],
+  'twitter.com': [
+    {
+      baseSelector: 'div[data-testid="cellInnerDiv"]',
+      ops: [{ type: 'has', selector: 'span', matcher: { isRegex: true, pattern: '^(?:Ad|Promoted)$', flags: '' } }],
+    },
+  ],
+  'linkedin.com': [
+    {
+      baseSelector: 'div.feed-shared-update-v2',
+      ops: [{ type: 'has', selector: 'span', matcher: { isRegex: true, pattern: '^Promoted$', flags: '' } }],
+    },
+    {
+      baseSelector: 'li.reusable-search__result-container',
+      ops: [{ type: 'has', selector: 'span', matcher: { isRegex: true, pattern: '^Promoted$', flags: '' } }],
+    },
+  ],
+  'reddit.com': [
+    {
+      baseSelector: 'shreddit-ad-post',
+      ops: [{ type: 'remove' }],
+    },
+  ],
+  'facebook.com': [
+    {
+      baseSelector: 'div[role="article"]',
+      ops: [{ type: 'has', selector: 'a[aria-label="Sponsored"]' }],
+    },
+  ],
+  'amazon.com': [
+    {
+      baseSelector: 'div[data-component-type="s-search-result"]',
+      ops: [{ type: 'has', selector: 'span.puis-label-popover-default, span', matcher: { isRegex: true, pattern: '^Sponsored$', flags: '' } }],
+    },
+  ],
+};
+
+/**
+ * Extracts domain-scoped procedural cosmetic rules (`#?#`, `:has-text`, `:upward`,
+ * `:remove`, `:matches-css`) from upstream filter lists plus curated social rules.
+ */
+export function extractProceduralRules(taggedFilterTexts) {
+  const domainRules = {};
+  const genericRules = [];
+  let parsedCount = 0;
+  let skippedCount = 0;
+
+  for (const [dom, list] of Object.entries(CURATED_SOCIAL_PROCEDURAL)) {
+    domainRules[dom] = list.map((r) => ({ ...r }));
+    parsedCount += list.length;
+  }
+
+  for (const { text } of taggedFilterTexts) {
+    const lines = text.split(/\r?\n/);
+    for (const rawLine of lines) {
+      const line = rawLine.trim();
+      if (!line || line.startsWith('!') || line.startsWith('[')) continue;
+      if (line.includes('##+js(') || line.includes('#%#') || line.includes('#$#') || line.includes('#@#')) continue;
+
+      const isExtended = line.includes('#?#');
+      const hasProcToken =
+        isExtended ||
+        (line.includes('##') &&
+          (line.includes(':has-text(') ||
+            line.includes(':-abp-contains(') ||
+            line.includes(':upward(') ||
+            line.includes(':remove(') ||
+            line.includes(':matches-css(')));
+      if (!hasProcToken) continue;
+
+      const sep = isExtended ? '#?#' : '##';
+      const sepIdx = line.indexOf(sep);
+      const domPart = line.slice(0, sepIdx).trim();
+      const bodyPart = line.slice(sepIdx + sep.length).trim();
+
+      const parsed = parseProceduralSelector(bodyPart);
+      if (!parsed) {
+        skippedCount += 1;
+        continue;
+      }
+
+      if (!domPart) {
+        genericRules.push(parsed);
+        parsedCount += 1;
+        continue;
+      }
+
+      const doms = domPart.split(',').map((d) => d.trim().toLowerCase()).filter(Boolean);
+      let added = false;
+      for (const dom of doms) {
+        if (dom.startsWith('~') || dom.includes('*')) continue;
+        if (!domainRules[dom]) domainRules[dom] = [];
+        domainRules[dom].push(parsed);
+        added = true;
+      }
+      if (added) parsedCount += 1;
+      else skippedCount += 1;
+    }
+  }
+
+  return {
+    generic: genericRules.slice(0, 120),
+    domains: domainRules,
+    stats: {
+      parsed: parsedCount,
+      domains: Object.keys(domainRules).length,
+      generic: Math.min(genericRules.length, 120),
+      skipped: skippedCount,
+    },
+  };
+}
+
+/**
  * Formats an array of validated CSS selectors into standalone CSS rules so a
  * single browser quirk never invalidates unrelated selectors.
  */
@@ -535,9 +797,42 @@ export async function compileAllRules() {
     });
 
     const rawRules = conversion.ruleset.getDeclarativeRules();
-    const rules = assignRuleIds(rawRules, spec.idOffset);
+    let finalRawRules = rawRules;
+    let maxAllowedRules = spec.maxNumberOfRules;
+
+    if (spec.rulesetId === 'security') {
+      const expanded = [];
+      for (const rule of rawRules) {
+        if (rule.action?.type === 'allow') {
+          expanded.push({
+            ...rule,
+            priority: Math.max(rule.priority ?? 1, 600000),
+          });
+          continue;
+        }
+        expanded.push(rule);
+        const rTypes = rule.condition?.resourceTypes;
+        if (rule.action?.type === 'block' && (!rTypes || rTypes.includes('main_frame'))) {
+          expanded.push({
+            priority: 500000,
+            action: {
+              type: 'redirect',
+              redirect: { extensionPath: '/src/blocked/blocked.html' },
+            },
+            condition: {
+              ...rule.condition,
+              resourceTypes: ['main_frame'],
+            },
+          });
+        }
+      }
+      finalRawRules = expanded;
+      maxAllowedRules = 95000;
+    }
+
+    const rules = assignRuleIds(finalRawRules, spec.idOffset);
     const stats = validateDnrRuleset(rules, {
-      maxRules: spec.maxNumberOfRules,
+      maxRules: maxAllowedRules,
       maxRegexRules: spec.maxNumberOfRegexpRules,
     });
 
@@ -579,6 +874,16 @@ export async function compileAllRules() {
     }),
   );
   summary.cosmetic = cosmetic.stats;
+
+  const procedural = extractProceduralRules(taggedTexts);
+  await fs.writeFile(
+    path.join(RULESETS_DIR, 'procedural-rules.json'),
+    JSON.stringify({
+      generic: procedural.generic,
+      domains: procedural.domains,
+    }),
+  );
+  summary.procedural = procedural.stats;
 
   await fs.writeFile(path.join(RULESETS_DIR, 'meta.json'), JSON.stringify(summary, null, 2));
   console.log('Compilation complete:', JSON.stringify(summary, null, 2));

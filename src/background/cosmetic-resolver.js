@@ -17,7 +17,7 @@ export function resolveCosmeticSelectorsForHost(
 ) {
   const features = settings.features ?? DEFAULT_FEATURES;
   const host = normalizeDomain(hostname);
-  if (!host || !settings.enabledGlobal) {
+  if (!host || !settings.enabledGlobal || isDomainInList(host, settings.allowlistedDomains)) {
     return {
       active: false,
       selectors: [],
@@ -26,17 +26,10 @@ export function resolveCosmeticSelectorsForHost(
       youtubeShield: false,
       youtubeAutoSkip: false,
       unlockCookieScroll: false,
-    };
-  }
-  if (isDomainInList(host, settings.allowlistedDomains)) {
-    return {
-      active: false,
-      selectors: [],
-      adsEnabled: false,
-      annoyancesEnabled: false,
-      youtubeShield: false,
-      youtubeAutoSkip: false,
-      unlockCookieScroll: false,
+      proceduralCosmetic: false,
+      popupBlocker: false,
+      blockNotifications: false,
+      distractionControl: false,
     };
   }
 
@@ -79,7 +72,6 @@ export function resolveCosmeticSelectorsForHost(
     }
   }
 
-  // Merge active custom filter list subscriptions
   for (const sub of subscriptions) {
     if (!sub?.enabled) continue;
     for (const sel of sub.cosmeticGeneric ?? []) {
@@ -101,7 +93,6 @@ export function resolveCosmeticSelectorsForHost(
     selectors.delete(ex);
   }
 
-  // User-picked custom cosmetic rules override built-in exceptions for that host
   for (const candidate of hierarchy) {
     for (const sel of settings.customCosmeticRules[candidate] ?? []) {
       selectors.add(sel);
@@ -115,6 +106,41 @@ export function resolveCosmeticSelectorsForHost(
     youtubeShield: Boolean(settings.enabledRulesets.ads && features.youtubeShield !== false),
     youtubeAutoSkip: Boolean(settings.enabledRulesets.ads && features.youtubeAutoSkip !== false),
     unlockCookieScroll: Boolean(settings.enabledRulesets.annoyances && features.unlockCookieScroll !== false),
+    proceduralCosmetic: Boolean(features.proceduralCosmetic !== false),
+    popupBlocker: Boolean(features.popupBlocker !== false),
+    blockNotifications: Boolean(features.blockNotifications !== false),
+    distractionControl: Boolean(settings.enabledRulesets.annoyances && features.distractionControl !== false),
     selectors: [...selectors],
   };
+}
+
+/**
+ * Resolves compiled procedural cosmetic rules (`:has-text`, `:upward`, `:remove`)
+ * for a given hostname.
+ */
+export function resolveProceduralRulesForHost(hostname, proceduralIndex, settings) {
+  const features = settings.features ?? DEFAULT_FEATURES;
+  const host = normalizeDomain(hostname);
+  if (
+    !host ||
+    !settings.enabledGlobal ||
+    features.proceduralCosmetic === false ||
+    (!settings.enabledRulesets.ads && !settings.enabledRulesets.annoyances) ||
+    isDomainInList(host, settings.allowlistedDomains)
+  ) {
+    return { active: false, rules: [] };
+  }
+
+  const hierarchy = getDomainHierarchy(host);
+  const rules = [...(proceduralIndex?.generic ?? [])];
+  const domainsMap = proceduralIndex?.domains ?? {};
+
+  for (const candidate of hierarchy) {
+    const list = domainsMap[candidate];
+    if (Array.isArray(list)) {
+      rules.push(...list);
+    }
+  }
+
+  return { active: true, rules };
 }

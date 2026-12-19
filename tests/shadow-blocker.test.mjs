@@ -5,7 +5,9 @@ import path from 'node:path';
 import vm from 'node:vm';
 import {
   extractCosmeticRules,
+  extractProceduralRules,
   isStandardCssSelector,
+  parseProceduralSelector,
   validateDnrRuleset,
 } from '../build/compile-rules.mjs';
 import {
@@ -30,7 +32,10 @@ import {
   buildExcludeMatchPatterns,
   parseCustomNetworkRule,
 } from '../src/background/dynamic-rules.js';
-import { resolveCosmeticSelectorsForHost } from '../src/background/cosmetic-resolver.js';
+import {
+  resolveCosmeticSelectorsForHost,
+  resolveProceduralRulesForHost,
+} from '../src/background/cosmetic-resolver.js';
 import { compileCustomFilterList } from '../src/background/custom-list-compiler.js';
 
 const ROOT_DIR = path.resolve(import.meta.dirname, '..');
@@ -391,12 +396,14 @@ test('resolveCosmeticSelectorsForHost respects hierarchy, exceptions, allowlist,
   const todayKey = getLocalDateKey(new Date('2026-12-19T12:00:00Z'));
   const stats = sanitizeStats({
     totalBlocked: 42,
-    byRuleset: { ads: 30, privacy: 12 },
+    byRuleset: { ads: 30, privacy: 12, security: 4, popups: 3 },
     dailyHistory: { [todayKey]: 42, 'invalid-date': 99, '2026-12-18': 10 },
     topDomains: { 'doubleclick.net': 25, 'tracker.io': 17 },
   });
   assert.equal(stats.totalBlocked, 42);
   assert.equal(stats.byRuleset.ads, 30);
+  assert.equal(stats.byRuleset.security, 4);
+  assert.equal(stats.byRuleset.popups, 3);
   assert.equal(stats.dailyHistory[todayKey], 42);
   assert.equal(stats.dailyHistory['invalid-date'], undefined);
   assert.equal(stats.topDomains['doubleclick.net'], 25);
@@ -415,4 +422,107 @@ test('resolveCosmeticSelectorsForHost respects hierarchy, exceptions, allowlist,
 
   clearLocalLifetimeStats(mockLocalStorage);
   assert.equal(readLocalLifetimeStats(mockLocalStorage).totalBlocked, 0);
+});
+
+test('Batch 1: procedural rules, security interstitials, popup-guard, and notification blocker work', async () => {
+  const proc1 = parseProceduralSelector('.card:has-text(Sponsored)');
+  assert.equal(proc1.baseSelector, '.card');
+  assert.deepEqual(proc1.ops, [{ type: 'has-text', matcher: { isRegex: false, text: 'Sponsored' } }]);
+
+  const proc2 = parseProceduralSelector('div.item:has(span:has-text(/^Ad$/)):upward(2):remove()');
+  assert.equal(proc2.baseSelector, 'div.item');
+  assert.equal(proc2.ops.length, 3);
+  assert.equal(proc2.ops[0].type, 'has');
+  assert.equal(proc2.ops[1].steps, 2);
+  assert.equal(proc2.ops[2].type, 'remove');
+
+  const extractedProc = extractProceduralRules([
+    {
+      category: 'ads',
+      text: 'news.example#?#article.promo:has-text(Paid Content)\nother.example#?#div:has(span:has-text(Ad))',
+    },
+  ]);
+  assert.ok(extractedProc.domains['news.example'].length === 1);
+  assert.ok(extractedProc.domains['x.com'].length >= 1);
+
+  const procResolved = resolveProceduralRulesForHost('news.example', extractedProc, DEFAULT_SETTINGS);
+  assert.equal(procResolved.active, true);
+  assert.equal(procResolved.rules.length, 1);
+
+  const securityRules = JSON.parse(await fs.readFile(path.join(ROOT_DIR, 'rulesets', 'security.json'), 'utf8'));
+  assert.ok(securityRules.some((r) => r.action?.redirect?.extensionPath === '/src/blocked/blocked.html'));
+  await fs.access(path.join(ROOT_DIR, 'src', 'blocked', 'blocked.html'));
+
+  // Test popup-guard.js in vm sandbox
+  const popupSource = await fs.readFile(path.join(ROOT_DIR, 'src', 'content', 'popup-guard.js'), 'utf8');
+  const openedUrls = [];
+  const blockedPopups = [];
+  const listeners = {};
+  const popupSandbox = {
+    window: {
+      innerWidth: 1280,
+      innerHeight: 800,
+      open: (u) => {
+        openedUrls.push(u);
+        return { real: true };
+      },
+      addEventListener: (ev, fn) => {
+        listeners[ev] = fn;
+      },
+      dispatchEvent: (ev) => {
+        if (ev?.type === '__shadowBlockerClientBlock') blockedPopups.push(ev.detail);
+      },
+    },
+    document: {
+      addEventListener: (ev, fn) => {
+        listeners[`doc:${ev}`] = fn;
+      },
+    },
+    location: { href: 'https://news.example/article', origin: 'https://news.example' },
+    URL,
+    CustomEvent: class CustomEvent {
+      constructor(type, init) {
+        this.type = type;
+        this.detail = init?.detail;
+      }
+    },
+    Element: class Element {},
+    Date,
+  };
+  popupSandbox.window.window = popupSandbox.window;
+  vm.runInNewContext(popupSource, popupSandbox);
+
+  // Unsolicited popunder without gesture must be blocked
+  const blockedRes = popupSandbox.window.open('https://popads.example/ad.html');
+  assert.equal(openedUrls.length, 0);
+  assert.equal(blockedPopups.length, 1);
+  assert.equal(typeof blockedRes.close, 'function');
+
+  // Trusted OAuth destination should be allowed
+  const authRes = popupSandbox.window.open('https://accounts.google.com/o/oauth2/auth');
+  assert.equal(openedUrls.length, 1);
+  assert.equal(authRes.real, true);
+
+  // Test distraction-guard.js auto-denies Notification.requestPermission
+  const distSource = await fs.readFile(path.join(ROOT_DIR, 'src', 'content', 'distraction-guard.js'), 'utf8');
+  let nativeNotifCalled = false;
+  const distSandbox = {
+    window: {
+      addEventListener: (ev, fn) => {
+        listeners[`dist:${ev}`] = fn;
+      },
+    },
+    Notification: {
+      permission: 'default',
+      requestPermission: async () => {
+        nativeNotifCalled = true;
+        return 'granted';
+      },
+    },
+  };
+  distSandbox.window.window = distSandbox.window;
+  vm.runInNewContext(distSource, distSandbox);
+  const perm = await distSandbox.Notification.requestPermission();
+  assert.equal(perm, 'denied');
+  assert.equal(nativeNotifCalled, false);
 });

@@ -1,8 +1,8 @@
 {
-  "generatedAt": "2026-12-19T07:44:23.344Z",
+  "generatedAt": "2026-12-19T08:12:25.543Z",
   "rulesets": {
     "ads": {
-      "rules": 58682,
+      "rules": 58690,
       "regexRules": 0,
       "errors": 2787,
       "limitations": []
@@ -19,6 +19,12 @@
       "errors": 1,
       "limitations": []
     },
+    "security": {
+      "rules": 73489,
+      "regexRules": 0,
+      "errors": 5,
+      "limitations": []
+    },
     "redirects": {
       "rules": 14,
       "regexRules": 0,
@@ -26,7 +32,7 @@
       "limitations": []
     }
   },
-  "totalRules": 118261,
+  "totalRules": 191758,
   "totalRegexRules": 0,
   "redirectStubs": 17,
   "cosmetic": {
@@ -34,7 +40,13 @@
     "genericAnnoyances": 15313,
     "conditionalAds": 302,
     "conditionalAnnoyances": 231,
-    "domains": 26588,
+    "domains": 26589,
     "skipped": 280
+  },
+  "procedural": {
+    "parsed": 352,
+    "domains": 346,
+    "generic": 0,
+    "skipped": 27
   }
 }

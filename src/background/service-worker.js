@@ -1,4 +1,5 @@
 import {
+  RULE_PRIORITY,
   DEFAULT_SETTINGS,
   getDomainHierarchy,
   getLocalDateKey,
@@ -18,17 +19,31 @@ import {
   parseCustomNetworkRule,
   syncAllRulesWithChrome,
 } from './dynamic-rules.js';
-import { resolveCosmeticSelectorsForHost } from './cosmetic-resolver.js';
+import {
+  resolveCosmeticSelectorsForHost,
+  resolveProceduralRulesForHost,
+} from './cosmetic-resolver.js';
 import { compileCustomFilterList } from './custom-list-compiler.js';
 
 const MAX_TAB_LOGS = 120;
 const tabMatchedLogs = new Map(); // tabId -> Array<MatchedEntry>
+const lastSecurityBlockByTab = new Map(); // tabId -> { url, hostname, ruleId, timestamp }
+let sessionBypassSeq = 700000;
 let cachedCosmeticIndex = null;
+let cachedProceduralIndex = null;
 let cachedMeta = null;
 
 // Throttled stats delta aggregator
 let pendingStatsTotal = 0;
-const pendingRulesetDeltas = { ads: 0, privacy: 0, annoyances: 0, redirects: 0, dynamic: 0 };
+const pendingRulesetDeltas = {
+  ads: 0,
+  privacy: 0,
+  annoyances: 0,
+  security: 0,
+  redirects: 0,
+  dynamic: 0,
+  popups: 0,
+};
 const pendingDomainDeltas = new Map();
 let statsFlushTimer = null;
 
@@ -61,7 +76,7 @@ async function flushStats() {
 
 function recordMatchForStats(rulesetId, rawUrl) {
   pendingStatsTotal += 1;
-  const bucket = ['ads', 'privacy', 'annoyances', 'redirects'].includes(rulesetId)
+  const bucket = ['ads', 'privacy', 'annoyances', 'security', 'redirects', 'popups'].includes(rulesetId)
     ? rulesetId
     : 'dynamic';
   pendingRulesetDeltas[bucket] += 1;
@@ -93,6 +108,19 @@ async function loadCosmeticIndex() {
     cachedCosmeticIndex = { conditionalGeneric: { ads: [], annoyances: [] }, domains: {} };
   }
   return cachedCosmeticIndex;
+}
+
+async function loadProceduralIndex() {
+  if (cachedProceduralIndex) return cachedProceduralIndex;
+  try {
+    const url = chrome.runtime.getURL('rulesets/procedural-rules.json');
+    const res = await fetch(url);
+    cachedProceduralIndex = await res.json();
+  } catch (err) {
+    console.warn('Failed to load procedural-rules.json:', err);
+    cachedProceduralIndex = { generic: [], domains: {} };
+  }
+  return cachedProceduralIndex;
 }
 
 async function loadMeta() {
@@ -150,6 +178,21 @@ if (chrome.declarativeNetRequest?.onRuleMatchedDebug) {
     const tabId = info.request?.tabId;
     if (typeof tabId !== 'number' || tabId < 0) return;
 
+    if (rulesetId === 'security' && info.request.type === 'main_frame' && info.request.url) {
+      let hostname = '';
+      try {
+        hostname = new URL(info.request.url).hostname;
+      } catch {
+        hostname = '';
+      }
+      lastSecurityBlockByTab.set(tabId, {
+        url: info.request.url,
+        hostname,
+        ruleId: info.rule.ruleId,
+        timestamp: Date.now(),
+      });
+    }
+
     const list = tabMatchedLogs.get(tabId) ?? [];
     list.unshift({
       timestamp: Date.now(),
@@ -167,6 +210,7 @@ if (chrome.declarativeNetRequest?.onRuleMatchedDebug) {
 
 chrome.tabs.onRemoved.addListener((tabId) => {
   tabMatchedLogs.delete(tabId);
+  lastSecurityBlockByTab.delete(tabId);
 });
 
 chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
@@ -276,6 +320,76 @@ async function handleMessage(message, sender) {
       return resolveCosmeticSelectorsForHost(hostname, cosmeticIndex, settings, subscriptions);
     }
 
+    case 'GET_PROCEDURAL_RULES': {
+      const hostname = message.hostname || (sender.url ? new URL(sender.url).hostname : null);
+      const [settings, proceduralIndex] = await Promise.all([
+        getSettings(),
+        loadProceduralIndex(),
+      ]);
+      return resolveProceduralRulesForHost(hostname, proceduralIndex, settings);
+    }
+
+    case 'GET_LAST_SECURITY_BLOCK': {
+      const tabId = sender.tab?.id;
+      return {
+        block: typeof tabId === 'number' ? (lastSecurityBlockByTab.get(tabId) ?? null) : null,
+      };
+    }
+
+    case 'ALLOW_SECURITY_SESSION_BYPASS': {
+      const domain = normalizeDomain(message.hostname);
+      if (!domain) throw new Error('Invalid hostname');
+      const idMain = sessionBypassSeq;
+      const idInit = sessionBypassSeq + 1;
+      sessionBypassSeq += 2;
+
+      await chrome.declarativeNetRequest.updateSessionRules({
+        addRules: [
+          {
+            id: idMain,
+            priority: RULE_PRIORITY.ALLOWLIST,
+            action: { type: 'allow' },
+            condition: {
+              requestDomains: [domain],
+              resourceTypes: ['main_frame', 'sub_frame'],
+            },
+          },
+          {
+            id: idInit,
+            priority: RULE_PRIORITY.ALLOWLIST,
+            action: { type: 'allowAllRequests' },
+            condition: {
+              requestDomains: [domain],
+              resourceTypes: ['main_frame', 'sub_frame'],
+            },
+          },
+        ],
+      });
+      return { bypassed: domain };
+    }
+
+    case 'RECORD_CLIENT_BLOCK': {
+      const category = message.category === 'popups' ? 'popups' : 'dynamic';
+      const url = typeof message.url === 'string' ? message.url : '';
+      if (url) {
+        recordMatchForStats(category, url);
+      }
+      const tabId = sender.tab?.id;
+      if (typeof tabId === 'number' && tabId >= 0 && url) {
+        const list = tabMatchedLogs.get(tabId) ?? [];
+        list.unshift({
+          timestamp: Date.now(),
+          url,
+          type: 'popup',
+          ruleId: 0,
+          rulesetId: category,
+        });
+        if (list.length > MAX_TAB_LOGS) list.length = MAX_TAB_LOGS;
+        tabMatchedLogs.set(tabId, list);
+      }
+      return { recorded: true };
+    }
+
     case 'GET_POPUP_STATE': {
       await flushStats();
       const [settings, activeTab, meta, stats] = await Promise.all([
@@ -317,7 +431,7 @@ async function handleMessage(message, sender) {
 
     case 'TOGGLE_RULESET': {
       const key = message.ruleset;
-      if (!['ads', 'privacy', 'annoyances'].includes(key)) {
+      if (!['ads', 'privacy', 'annoyances', 'security'].includes(key)) {
         throw new Error(`Unknown ruleset key: ${key}`);
       }
       const [next, subs] = await Promise.all([

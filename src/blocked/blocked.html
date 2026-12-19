@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Threat Blocked — Shadow Blocker</title>
+  <link rel="stylesheet" href="blocked.css" />
+</head>
+<body>
+  <main class="wrap">
+    <div class="card">
+      <div class="badge">
+        <img src="../../icons/icon48.png" alt="Shadow Blocker" />
+        <span>Shadow Blocker Security Shield</span>
+      </div>
+
+      <h1>Dangerous Site Blocked</h1>
+      <p class="lead">
+        Shadow Blocker prevented navigation to this page because it matched a known
+        <strong>malware, phishing, or cryptomining</strong> filter list rule.
+      </p>
+
+      <div class="details">
+        <div class="detail-row">
+          <span class="detail-lbl">Blocked Domain</span>
+          <strong id="blocked-host" class="mono">Unknown host</strong>
+        </div>
+        <div class="detail-row">
+          <span class="detail-lbl">Target URL</span>
+          <span id="blocked-url" class="mono muted-url">—</span>
+        </div>
+        <div class="detail-row">
+          <span class="detail-lbl">Matched Rule</span>
+          <span id="blocked-rule" class="mono">security</span>
+        </div>
+      </div>
+
+      <div class="actions">
+        <button id="go-back-btn" class="btn btn-primary">Go Back Safely</button>
+        <button id="bypass-session-btn" class="btn btn-danger">Proceed Anyway (This Session)</button>
+      </div>
+      <div class="secondary-row">
+        <button id="allowlist-perm-btn" class="btn-link">False positive? Add domain to permanent allowlist</button>
+      </div>
+    </div>
+  </main>
+  <script type="module" src="blocked.js"></script>
+</body>
+</html>
