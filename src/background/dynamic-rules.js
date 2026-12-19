@@ -8,6 +8,7 @@ import {
 const COSMETIC_SCRIPT_IDS = [
   'shadow-cosmetic-ads',
   'shadow-cosmetic-annoyances',
+  'shadow-scriptlets',
 ];
 
 export const TRACKING_QUERY_PARAMS = [
@@ -278,6 +279,19 @@ export async function syncCosmeticContentScripts(settings) {
       allFrames: true,
       persistAcrossSessions: true,
     });
+
+    if (settings.features?.scriptletsEnabled !== false) {
+      toRegister.push({
+        id: 'shadow-scriptlets',
+        matches: ['<all_urls>'],
+        excludeMatches: adsExcludeMatches,
+        js: ['rulesets/scriptlets-bundle.js'],
+        world: 'MAIN',
+        runAt: 'document_start',
+        allFrames: true,
+        persistAcrossSessions: true,
+      });
+    }
   }
 
   if (settings.enabledRulesets.annoyances) {

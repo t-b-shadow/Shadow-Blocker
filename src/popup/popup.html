@@ -52,7 +52,10 @@
           <span class="stat-label">Lifetime</span>
         </div>
       </div>
-      <button id="picker-btn" class="btn btn-primary" disabled>Pick Element</button>
+      <div class="tool-btn-group">
+        <button id="zapper-btn" class="btn btn-zapper" title="1-Click Temporary Element Zapper" disabled>Zap</button>
+        <button id="picker-btn" class="btn btn-primary" title="Permanent Element Picker" disabled>Pick</button>
+      </div>
     </section>
 
     <section class="layers-card">
@@ -108,7 +111,8 @@
       </div>
     </details>
 
-    <footer class="footer">
+    <footer class="footer footer-split">
+      <button id="logger-btn" class="btn btn-secondary">Live Logger</button>
       <button id="options-btn" class="btn btn-ghost">Dashboard &amp; Settings</button>
     </footer>
   </div>

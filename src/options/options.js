@@ -26,6 +26,7 @@ const TAB_TITLES = {
 };
 
 const navButtons = [...document.querySelectorAll('.nav-btn[data-tab]')];
+const openLoggerNav = document.getElementById('open-logger-nav');
 const tabPanels = [...document.querySelectorAll('.tab-panel[data-panel]')];
 const pageTitle = document.getElementById('page-title');
 const pageSubtitle = document.getElementById('page-subtitle');
@@ -575,6 +576,9 @@ async function saveSettingsObject(nextSettings, toastMsg = 'Saved & Synced') {
 for (const btn of navButtons) {
   btn.addEventListener('click', () => switchTab(btn.dataset.tab));
 }
+openLoggerNav.addEventListener('click', () => {
+  chrome.tabs.create({ url: chrome.runtime.getURL('src/logger/logger.html') });
+});
 
 // Global, Layer & Feature switches
 globalToggle.addEventListener('change', async () => {

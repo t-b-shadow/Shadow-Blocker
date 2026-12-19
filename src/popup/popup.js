@@ -9,11 +9,13 @@ const siteHostname = document.getElementById('site-hostname');
 const siteToggleBtn = document.getElementById('site-toggle-btn');
 const blockedCountEl = document.getElementById('blocked-count');
 const lifetimeCountEl = document.getElementById('lifetime-count');
+const zapperBtn = document.getElementById('zapper-btn');
 const pickerBtn = document.getElementById('picker-btn');
 const reloadBanner = document.getElementById('reload-banner');
 const reloadTabBtn = document.getElementById('reload-tab-btn');
 const logCountEl = document.getElementById('log-count');
 const logListEl = document.getElementById('log-list');
+const loggerBtn = document.getElementById('logger-btn');
 const optionsBtn = document.getElementById('options-btn');
 const rulesetToggles = [...document.querySelectorAll('input[data-ruleset]')];
 
@@ -81,6 +83,7 @@ function renderState(state) {
   const isWebPage = Boolean(activeTab?.hostname);
   siteHostname.textContent = isWebPage ? activeTab.hostname : 'System / Special Tab';
   siteToggleBtn.disabled = !isWebPage || !settings.enabledGlobal;
+  zapperBtn.disabled = !isWebPage;
   pickerBtn.disabled = !isWebPage || !settings.enabledGlobal || siteAllowlisted;
 
   if (!isWebPage) {
@@ -144,6 +147,15 @@ reloadTabBtn.addEventListener('click', async () => {
   }
 });
 
+zapperBtn.addEventListener('click', async () => {
+  if (currentState?.activeTab?.tabId == null) return;
+  await chrome.scripting.executeScript({
+    target: { tabId: currentState.activeTab.tabId },
+    files: ['src/content/zapper.js'],
+  });
+  window.close();
+});
+
 pickerBtn.addEventListener('click', async () => {
   if (currentState?.activeTab?.tabId == null) return;
   await chrome.scripting.executeScript({
@@ -151,6 +163,10 @@ pickerBtn.addEventListener('click', async () => {
     files: ['src/content/picker.js'],
   });
   window.close();
+});
+
+loggerBtn.addEventListener('click', () => {
+  chrome.tabs.create({ url: chrome.runtime.getURL('src/logger/logger.html') });
 });
 
 optionsBtn.addEventListener('click', () => {

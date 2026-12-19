@@ -26,9 +26,14 @@ import {
 import { compileCustomFilterList } from './custom-list-compiler.js';
 
 const MAX_TAB_LOGS = 120;
+const MAX_GLOBAL_LOGS = 400;
 const tabMatchedLogs = new Map(); // tabId -> Array<MatchedEntry>
+const globalRecentLogs = [];
+const loggerPorts = new Set();
+const tabHostMap = new Map(); // tabId -> hostname
 const lastSecurityBlockByTab = new Map(); // tabId -> { url, hostname, ruleId, timestamp }
 let sessionBypassSeq = 700000;
+let globalLogSeq = 0;
 let cachedCosmeticIndex = null;
 let cachedProceduralIndex = null;
 let cachedMeta = null;
@@ -168,6 +173,33 @@ chrome.runtime.onStartup.addListener(() => {
   void initializeExtension();
 });
 
+function extractHostnameSafe(rawUrl) {
+  try {
+    return normalizeDomain(new URL(rawUrl).hostname) || '';
+  } catch {
+    return '';
+  }
+}
+
+function pushGlobalLog(rawEntry) {
+  globalLogSeq += 1;
+  const entry = {
+    id: globalLogSeq,
+    ...rawEntry,
+  };
+  globalRecentLogs.unshift(entry);
+  if (globalRecentLogs.length > MAX_GLOBAL_LOGS) {
+    globalRecentLogs.length = MAX_GLOBAL_LOGS;
+  }
+  for (const port of loggerPorts) {
+    try {
+      port.postMessage({ type: 'NEW_LOG', entry });
+    } catch {
+      loggerPorts.delete(port);
+    }
+  }
+}
+
 if (chrome.declarativeNetRequest?.onRuleMatchedDebug) {
   chrome.declarativeNetRequest.onRuleMatchedDebug.addListener((info) => {
     const rulesetId = info.rule?.rulesetId || 'dynamic';
@@ -176,18 +208,32 @@ if (chrome.declarativeNetRequest?.onRuleMatchedDebug) {
     }
 
     const tabId = info.request?.tabId;
+    const url = info.request?.url || '';
+    const type = info.request?.type || 'request';
+    const requestHost = extractHostnameSafe(url);
+    const initiatorHost = info.request?.initiator ? extractHostnameSafe(info.request.initiator) : '';
+
+    if (typeof tabId === 'number' && tabId >= 0 && type === 'main_frame' && requestHost) {
+      tabHostMap.set(tabId, requestHost);
+    }
+
+    pushGlobalLog({
+      timestamp: Date.now(),
+      tabId: typeof tabId === 'number' ? tabId : -1,
+      tabHost: (typeof tabId === 'number' ? tabHostMap.get(tabId) : '') || initiatorHost || 'background',
+      url,
+      requestHost,
+      type,
+      ruleId: info.rule.ruleId,
+      rulesetId,
+    });
+
     if (typeof tabId !== 'number' || tabId < 0) return;
 
-    if (rulesetId === 'security' && info.request.type === 'main_frame' && info.request.url) {
-      let hostname = '';
-      try {
-        hostname = new URL(info.request.url).hostname;
-      } catch {
-        hostname = '';
-      }
+    if (rulesetId === 'security' && type === 'main_frame' && url) {
       lastSecurityBlockByTab.set(tabId, {
-        url: info.request.url,
-        hostname,
+        url,
+        hostname: requestHost,
         ruleId: info.rule.ruleId,
         timestamp: Date.now(),
       });
@@ -196,8 +242,8 @@ if (chrome.declarativeNetRequest?.onRuleMatchedDebug) {
     const list = tabMatchedLogs.get(tabId) ?? [];
     list.unshift({
       timestamp: Date.now(),
-      url: info.request.url,
-      type: info.request.type,
+      url,
+      type,
       ruleId: info.rule.ruleId,
       rulesetId,
     });
@@ -208,12 +254,30 @@ if (chrome.declarativeNetRequest?.onRuleMatchedDebug) {
   });
 }
 
+chrome.runtime.onConnect.addListener((port) => {
+  if (port.name !== 'shadow-logger') return;
+  loggerPorts.add(port);
+  try {
+    port.postMessage({ type: 'INIT_SNAPSHOT', entries: globalRecentLogs });
+  } catch {
+    loggerPorts.delete(port);
+  }
+  port.onDisconnect.addListener(() => {
+    loggerPorts.delete(port);
+  });
+});
+
 chrome.tabs.onRemoved.addListener((tabId) => {
   tabMatchedLogs.delete(tabId);
   lastSecurityBlockByTab.delete(tabId);
+  tabHostMap.delete(tabId);
 });
 
 chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
+  if (changeInfo.url) {
+    const host = extractHostnameSafe(changeInfo.url);
+    if (host) tabHostMap.set(tabId, host);
+  }
   if (changeInfo.status === 'loading' && changeInfo.url) {
     tabMatchedLogs.delete(tabId);
   }
@@ -371,10 +435,21 @@ async function handleMessage(message, sender) {
     case 'RECORD_CLIENT_BLOCK': {
       const category = message.category === 'popups' ? 'popups' : 'dynamic';
       const url = typeof message.url === 'string' ? message.url : '';
+      const tabId = sender.tab?.id;
+      const tabHost = sender.url ? extractHostnameSafe(sender.url) : '';
       if (url) {
         recordMatchForStats(category, url);
+        pushGlobalLog({
+          timestamp: Date.now(),
+          tabId: typeof tabId === 'number' ? tabId : -1,
+          tabHost: tabHost || (typeof tabId === 'number' ? tabHostMap.get(tabId) : '') || 'page',
+          url,
+          requestHost: extractHostnameSafe(url),
+          type: 'popup',
+          ruleId: 0,
+          rulesetId: category,
+        });
       }
-      const tabId = sender.tab?.id;
       if (typeof tabId === 'number' && tabId >= 0 && url) {
         const list = tabMatchedLogs.get(tabId) ?? [];
         list.unshift({
@@ -388,6 +463,37 @@ async function handleMessage(message, sender) {
         tabMatchedLogs.set(tabId, list);
       }
       return { recorded: true };
+    }
+
+    case 'ADD_CUSTOM_NETWORK_RULE': {
+      const rule = typeof message.rule === 'string' ? message.rule.trim() : '';
+      if (!parseCustomNetworkRule(rule)) {
+        throw new Error('Invalid custom network rule syntax');
+      }
+      const [next, subs] = await Promise.all([
+        updateSettings((curr) => {
+          if (curr.customNetworkRules.includes(rule)) return curr;
+          return {
+            ...curr,
+            customNetworkRules: [...curr.customNetworkRules, rule],
+          };
+        }),
+        getSubscriptions(),
+      ]);
+      await syncAllRulesWithChrome(next, subs);
+      return { added: rule, settings: next };
+    }
+
+    case 'CLEAR_GLOBAL_LOGS': {
+      globalRecentLogs.length = 0;
+      for (const port of loggerPorts) {
+        try {
+          port.postMessage({ type: 'LOGS_CLEARED' });
+        } catch {
+          loggerPorts.delete(port);
+        }
+      }
+      return { cleared: true };
     }
 
     case 'GET_POPUP_STATE': {

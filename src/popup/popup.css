@@ -158,6 +158,27 @@ h1 {
   color: #94a3b8;
 }
 
+.tool-btn-group {
+  display: flex;
+  gap: 6px;
+}
+
+.btn-zapper {
+  background: rgba(245, 158, 11, 0.2);
+  color: #fcd34d;
+  border: 1px solid rgba(245, 158, 11, 0.45);
+}
+
+.btn-zapper:hover:not(:disabled) {
+  background: rgba(245, 158, 11, 0.32);
+}
+
+.footer-split {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 8px;
+}
+
 .layers-card {
   display: flex;
   flex-direction: column;

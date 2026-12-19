@@ -16,6 +16,11 @@
           "id": 2,
           "name": "Peter Lowe Ad & Tracking List",
           "url": "https://pgl.yoyo.org/adservers/serverlist.php?hostformat=adblockplus&showintro=0&mimetype=plaintext"
+        },
+        {
+          "id": 9,
+          "name": "uAssets Quick Fixes",
+          "url": "https://ublockorigin.github.io/uAssets/filters/quick-fixes.txt"
         }
       ]
     },

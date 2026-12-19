@@ -4,6 +4,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import vm from 'node:vm';
 import {
+  extractAndBundleScriptlets,
   extractCosmeticRules,
   extractProceduralRules,
   isStandardCssSelector,
@@ -525,4 +526,39 @@ test('Batch 1: procedural rules, security interstitials, popup-guard, and notifi
   const perm = await distSandbox.Notification.requestPermission();
   assert.equal(perm, 'denied');
   assert.equal(nativeNotifCalled, false);
+});
+
+test('Batch 2: scriptlets bundle compiles cleanly, runs domain scriptlets, and honors exceptions', async () => {
+  const bundlePath = path.join(ROOT_DIR, 'rulesets', 'scriptlets-bundle.js');
+  const bundleSource = await fs.readFile(bundlePath, 'utf8');
+  assert.doesNotThrow(() => new vm.Script(bundleSource));
+
+  const customBundle = extractAndBundleScriptlets([
+    {
+      category: 'ads',
+      text: [
+        'blocked.example##+js(set, canRunAds, true)',
+        'excepted.example##+js(set, blockedFlag, true)',
+        'excepted.example#@#+js(set, blockedFlag, true)',
+      ].join('\n'),
+    },
+  ]);
+
+  assert.equal(customBundle.stats.parsed, 2);
+
+  const mockWin1 = {
+    location: { protocol: 'https:', hostname: 'sub.blocked.example' },
+    Window: { prototype: { toString: Object.prototype.toString } },
+  };
+  mockWin1.window = mockWin1;
+  vm.runInNewContext(customBundle.bundleSource, mockWin1);
+  assert.equal(mockWin1.canRunAds, true);
+
+  const mockWin2 = {
+    location: { protocol: 'https:', hostname: 'excepted.example' },
+    Window: { prototype: { toString: Object.prototype.toString } },
+  };
+  mockWin2.window = mockWin2;
+  vm.runInNewContext(customBundle.bundleSource, mockWin2);
+  assert.equal(mockWin2.blockedFlag, undefined);
 });

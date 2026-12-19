@@ -1,10 +1,10 @@
 {
-  "generatedAt": "2026-12-19T08:12:25.543Z",
+  "generatedAt": "2026-12-19T08:21:02.811Z",
   "rulesets": {
     "ads": {
-      "rules": 58690,
+      "rules": 58761,
       "regexRules": 0,
-      "errors": 2787,
+      "errors": 2838,
       "limitations": []
     },
     "privacy": {
@@ -32,21 +32,28 @@
       "limitations": []
     }
   },
-  "totalRules": 191758,
+  "totalRules": 191829,
   "totalRegexRules": 0,
   "redirectStubs": 17,
   "cosmetic": {
     "genericAds": 13330,
     "genericAnnoyances": 15313,
-    "conditionalAds": 302,
+    "conditionalAds": 314,
     "conditionalAnnoyances": 231,
-    "domains": 26589,
-    "skipped": 280
+    "domains": 26615,
+    "skipped": 580
   },
   "procedural": {
-    "parsed": 352,
-    "domains": 346,
+    "parsed": 370,
+    "domains": 371,
     "generic": 0,
-    "skipped": 27
+    "skipped": 30
+  },
+  "scriptlets": {
+    "parsed": 840,
+    "uniqueFunctions": 28,
+    "domains": 505,
+    "generic": 0,
+    "skipped": 154
   }
 }

@@ -1,7 +1,10 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import vm from 'node:vm';
 import { Filter, FilterConverter } from '@adguard/dnr-converter';
-import { CosmeticRuleParser, CosmeticRuleType } from '@adguard/agtree';
+import { CosmeticRuleParser, CosmeticRuleType, QuoteUtils } from '@adguard/agtree';
+import { convertScriptletToAdg } from '@adguard/scriptlets/converters';
+import { scriptlets } from '@adguard/scriptlets';
 
 const ROOT_DIR = path.resolve(import.meta.dirname, '..');
 const SOURCES_PATH = path.join(ROOT_DIR, 'build', 'sources.json');
@@ -501,6 +504,212 @@ export function extractProceduralRules(taggedFilterTexts) {
   };
 }
 
+export function extractAndBundleScriptlets(taggedFilterTexts) {
+  const fnSources = new Map(); // name -> fn.toString()
+  const domainRules = {}; // domain -> Array<[name, args]>
+  const genericRules = []; // Array<[name, args]>
+  const exceptions = {}; // domain -> Array<string> (signature "name:JSON.stringify(args)")
+  const seenGeneric = new Set();
+  const seenDomainCalls = new Map();
+  let parsedCount = 0;
+  let skippedCount = 0;
+
+  const isYouTubeDomain = (dom) => dom === 'youtube.com' || dom.endsWith('.youtube.com');
+
+  for (const { text } of taggedFilterTexts) {
+    const lines = text.split(/\r?\n/);
+    for (const rawLine of lines) {
+      const line = rawLine.trim();
+      if (!line || line.startsWith('!') || line.startsWith('[')) continue;
+      if (
+        !line.includes('##+js(') &&
+        !line.includes('#@#+js(') &&
+        !line.includes('#%#//scriptlet') &&
+        !line.includes('#@#%#//scriptlet')
+      ) {
+        continue;
+      }
+
+      let converted;
+      try {
+        converted = convertScriptletToAdg(line);
+      } catch {
+        skippedCount += 1;
+        continue;
+      }
+
+      const candidates = Array.isArray(converted) ? converted : [converted];
+      for (const adgLine of candidates) {
+        let parsed;
+        try {
+          parsed = CosmeticRuleParser.parse(adgLine);
+        } catch {
+          skippedCount += 1;
+          continue;
+        }
+        if (!parsed || parsed.type !== CosmeticRuleType.ScriptletInjectionRule) {
+          skippedCount += 1;
+          continue;
+        }
+
+        const isException = Boolean(parsed.exception);
+        const domains = parsed.domains?.children ?? [];
+
+        for (const call of parsed.body?.children ?? []) {
+          const rawName = call.children?.[0]?.value ?? '';
+          const name = QuoteUtils.removeQuotes(rawName);
+          if (!name) {
+            skippedCount += 1;
+            continue;
+          }
+          const fn = scriptlets.getScriptletFunction(name);
+          if (typeof fn !== 'function') {
+            skippedCount += 1;
+            continue;
+          }
+
+          const args = (call.children ?? []).slice(1).map((a) => QuoteUtils.removeQuotes(a.value ?? ''));
+          const sig = `${name}:${JSON.stringify(args)}`;
+          if (!isException && !fnSources.has(name)) {
+            fnSources.set(name, fn.toString());
+          }
+
+          if (domains.length === 0) {
+            if (!isException && !seenGeneric.has(sig)) {
+              seenGeneric.add(sig);
+              genericRules.push([name, args]);
+              parsedCount += 1;
+            }
+            continue;
+          }
+
+          const positiveDomains = [];
+          const excludedDomains = [];
+          for (const d of domains) {
+            const val = d.value?.toLowerCase();
+            if (!val || val.includes('*') || isYouTubeDomain(val)) continue;
+            if (d.exception) excludedDomains.push(val);
+            else positiveDomains.push(val);
+          }
+
+          if (positiveDomains.length === 0 && excludedDomains.length > 0 && !isException) {
+            if (!seenGeneric.has(sig)) {
+              seenGeneric.add(sig);
+              genericRules.push([name, args]);
+              parsedCount += 1;
+            }
+            for (const exDom of excludedDomains) {
+              if (!exceptions[exDom]) exceptions[exDom] = [];
+              if (!exceptions[exDom].includes(sig)) exceptions[exDom].push(sig);
+            }
+            continue;
+          }
+
+          for (const posDom of positiveDomains) {
+            if (isException) {
+              if (!exceptions[posDom]) exceptions[posDom] = [];
+              if (!exceptions[posDom].includes(sig)) exceptions[posDom].push(sig);
+            } else {
+              if (!domainRules[posDom]) {
+                domainRules[posDom] = [];
+                seenDomainCalls.set(posDom, new Set());
+              }
+              if (!seenDomainCalls.get(posDom).has(sig)) {
+                seenDomainCalls.get(posDom).add(sig);
+                domainRules[posDom].push([name, args]);
+                parsedCount += 1;
+              }
+            }
+          }
+
+          for (const exDom of excludedDomains) {
+            if (!exceptions[exDom]) exceptions[exDom] = [];
+            if (!exceptions[exDom].includes(sig)) exceptions[exDom].push(sig);
+          }
+        }
+      }
+    }
+  }
+
+  const registryEntries = [...fnSources.entries()]
+    .map(([name, src]) => `${JSON.stringify(name)}: ${src}`)
+    .join(',\n');
+
+  const bundleSource = `// Auto-generated by build/compile-rules.mjs — MV3 static scriptlet bundle (zero eval)
+(() => {
+  if (window.__shadowBlockerScriptletsActive || !/^https?:$/i.test(location.protocol)) return;
+  window.__shadowBlockerScriptletsActive = true;
+
+  const REGISTRY = {
+${registryEntries}
+  };
+  const GENERIC = ${JSON.stringify(genericRules)};
+  const DOMAINS = ${JSON.stringify(domainRules)};
+  const EXCEPTIONS = ${JSON.stringify(exceptions)};
+
+  const host = (location.hostname || '').toLowerCase();
+  if (!host) return;
+
+  const parts = host.split('.');
+  const hierarchy = parts.length <= 1
+    ? [host]
+    : Array.from({ length: parts.length - 1 }, (_, i) => parts.slice(i).join('.'));
+
+  const blockedSigs = new Set();
+  for (const candidate of hierarchy) {
+    const exList = EXCEPTIONS[candidate];
+    if (exList) {
+      for (let i = 0; i < exList.length; i += 1) blockedSigs.add(exList[i]);
+    }
+  }
+
+  const queue = [...GENERIC];
+  for (const candidate of hierarchy) {
+    const entries = DOMAINS[candidate];
+    if (entries) {
+      for (let i = 0; i < entries.length; i += 1) queue.push(entries[i]);
+    }
+  }
+
+  const executed = new Set();
+  for (let i = 0; i < queue.length; i += 1) {
+    const [name, args] = queue[i];
+    const sig = name + ':' + JSON.stringify(args);
+    if (blockedSigs.has(sig) || executed.has(sig)) continue;
+    executed.add(sig);
+
+    const fn = REGISTRY[name];
+    if (typeof fn !== 'function') continue;
+    try {
+      fn({
+        name,
+        args,
+        engine: 'extension',
+        version: '1.0.0',
+        verbose: false,
+        domainName: host,
+      }, args);
+    } catch {
+      // Isolate scriptlet failure per rule
+    }
+  }
+})();
+`;
+
+  new vm.Script(bundleSource);
+
+  return {
+    bundleSource,
+    stats: {
+      parsed: parsedCount,
+      uniqueFunctions: fnSources.size,
+      domains: Object.keys(domainRules).length,
+      generic: genericRules.length,
+      skipped: skippedCount,
+    },
+  };
+}
+
 /**
  * Formats an array of validated CSS selectors into standalone CSS rules so a
  * single browser quirk never invalidates unrelated selectors.
@@ -796,7 +1005,9 @@ export async function compileAllRules() {
       maxNumberOfUnsafeRules: spec.maxNumberOfUnsafeRules,
     });
 
-    const rawRules = conversion.ruleset.getDeclarativeRules();
+    const rawRules = conversion.ruleset
+      .getDeclarativeRules()
+      .filter((r) => r.action?.redirect?.extensionPath !== '/resources/undefined');
     let finalRawRules = rawRules;
     let maxAllowedRules = spec.maxNumberOfRules;
 
@@ -884,6 +1095,10 @@ export async function compileAllRules() {
     }),
   );
   summary.procedural = procedural.stats;
+
+  const scriptletBundle = extractAndBundleScriptlets(taggedTexts);
+  await fs.writeFile(path.join(RULESETS_DIR, 'scriptlets-bundle.js'), scriptletBundle.bundleSource);
+  summary.scriptlets = scriptletBundle.stats;
 
   await fs.writeFile(path.join(RULESETS_DIR, 'meta.json'), JSON.stringify(summary, null, 2));
   console.log('Compilation complete:', JSON.stringify(summary, null, 2));
