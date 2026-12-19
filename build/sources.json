@@ -1,0 +1,56 @@
+{
+  "categories": {
+    "ads": {
+      "rulesetId": "ads",
+      "idOffset": 0,
+      "maxNumberOfRules": 65000,
+      "maxNumberOfRegexpRules": 500,
+      "maxNumberOfUnsafeRules": 2000,
+      "lists": [
+        {
+          "id": 1,
+          "name": "EasyList",
+          "url": "https://easylist.to/easylist/easylist.txt"
+        },
+        {
+          "id": 2,
+          "name": "Peter Lowe Ad & Tracking List",
+          "url": "https://pgl.yoyo.org/adservers/serverlist.php?hostformat=adblockplus&showintro=0&mimetype=plaintext"
+        }
+      ]
+    },
+    "privacy": {
+      "rulesetId": "privacy",
+      "idOffset": 100000,
+      "maxNumberOfRules": 60000,
+      "maxNumberOfRegexpRules": 300,
+      "maxNumberOfUnsafeRules": 1000,
+      "lists": [
+        {
+          "id": 3,
+          "name": "EasyPrivacy",
+          "url": "https://easylist.to/easylist/easyprivacy.txt"
+        }
+      ]
+    },
+    "annoyances": {
+      "rulesetId": "annoyances",
+      "idOffset": 200000,
+      "maxNumberOfRules": 20000,
+      "maxNumberOfRegexpRules": 200,
+      "maxNumberOfUnsafeRules": 1000,
+      "lists": [
+        {
+          "id": 4,
+          "name": "EasyList Cookie (Fanboy Cookie Monster)",
+          "url": "https://secure.fanboy.co.nz/fanboy-cookiemonster.txt"
+        },
+        {
+          "id": 5,
+          "name": "Fanboy Notifications",
+          "url": "https://easylist-downloads.adblockplus.org/fanboy-notifications.txt"
+        }
+      ]
+    }
+  }
+}

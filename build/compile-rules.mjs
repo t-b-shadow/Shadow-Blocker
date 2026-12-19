@@ -1,0 +1,474 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { Filter, FilterConverter } from '@adguard/dnr-converter';
+import { CosmeticRuleParser, CosmeticRuleType } from '@adguard/agtree';
+
+const ROOT_DIR = path.resolve(import.meta.dirname, '..');
+const SOURCES_PATH = path.join(ROOT_DIR, 'build', 'sources.json');
+const CACHE_DIR = path.join(ROOT_DIR, '.cache', 'lists');
+const RULESETS_DIR = path.join(ROOT_DIR, 'rulesets');
+const RESOURCES_DIR = path.join(ROOT_DIR, 'resources');
+const SCRIPTLET_REDIRECTS_DIR = path.join(
+  ROOT_DIR,
+  'node_modules',
+  '@adguard',
+  'scriptlets',
+  'dist',
+  'redirect-files',
+);
+
+const CORE_STUBS = [
+  'noopjs.js',
+  'noopcss.css',
+  'noopjson.json',
+  'nooptext.js',
+  'noopframe.html',
+  '1x1-transparent.gif',
+  '2x2-transparent.png',
+  'googlesyndication-adsbygoogle.js',
+  'googletagservices-gpt.js',
+  'google-ima3.js',
+  'google-analytics.js',
+  'prebid.js',
+  'prebid-ads.js',
+];
+
+const UNSUPPORTED_COSMETIC_PATTERN = /(?::-abp-|:has-text\(|:matches-css|:matches-path|:matches-attr|:upward\(|:xpath\(|:remove\(|:style\(|:nth-ancestor\(|:watch-attr\(|\[-\w+-|\$\$|\{\s*remove:)/i;
+
+/**
+ * Checks whether a CSS selector extracted from an adblock cosmetic rule is
+ * safe and valid to include in a standard browser CSS stylesheet.
+ */
+export function isStandardCssSelector(selector) {
+  if (!selector || selector.length > 400) return false;
+  if (UNSUPPORTED_COSMETIC_PATTERN.test(selector)) return false;
+  if (/[\n\r{}<\\]/.test(selector)) return false;
+  let parens = 0;
+  let brackets = 0;
+  let quote = null;
+  for (let i = 0; i < selector.length; i += 1) {
+    const ch = selector[i];
+    if (quote) {
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === '(') {
+      parens += 1;
+    } else if (ch === ')') {
+      parens -= 1;
+      if (parens < 0) return false;
+    } else if (ch === '[') {
+      brackets += 1;
+    } else if (ch === ']') {
+      brackets -= 1;
+      if (brackets < 0) return false;
+    }
+  }
+  return quote === null && parens === 0 && brackets === 0;
+}
+
+/**
+ * Parses cosmetic element-hiding rules (`##` / `#@#`) from raw filter texts.
+ * Separates unconditional generic rules (fast native CSS) from conditional
+ * generic rules that have `#@#` domain exclusions.
+ */
+export function extractCosmeticRules(taggedFilterTexts) {
+  const genericAds = new Set();
+  const genericAnnoyances = new Set();
+  const genericExceptions = new Set();
+  const domainRules = {}; // domain -> { ads: string[], annoyances: string[], exceptions: string[] }
+  const selectorExclusions = new Map(); // selector -> Set<domain>
+  let skipped = 0;
+
+  const ensureDomainEntry = (domain) => {
+    if (!domainRules[domain]) {
+      domainRules[domain] = { ads: [], annoyances: [], exceptions: [] };
+    }
+    return domainRules[domain];
+  };
+
+  const addSelectorExclusion = (selector, domain) => {
+    if (!selectorExclusions.has(selector)) {
+      selectorExclusions.set(selector, new Set());
+    }
+    selectorExclusions.get(selector).add(domain);
+  };
+
+  for (const { category, text } of taggedFilterTexts) {
+    const lines = text.split(/\r?\n/);
+    for (const rawLine of lines) {
+      const line = rawLine.trim();
+      if (!line || line.startsWith('!') || line.startsWith('[')) continue;
+      if (!line.includes('##') && !line.includes('#@#')) continue;
+      if (line.includes('##+js(') || line.includes('#%#') || line.includes('#$#') || line.includes('#?#')) {
+        skipped += 1;
+        continue;
+      }
+
+      let parsed;
+      try {
+        parsed = CosmeticRuleParser.parse(line);
+      } catch {
+        skipped += 1;
+        continue;
+      }
+
+      if (!parsed || parsed.type !== CosmeticRuleType.ElementHidingRule) {
+        skipped += 1;
+        continue;
+      }
+
+      const selector = parsed.body?.selectorList?.value?.trim();
+      if (!isStandardCssSelector(selector)) {
+        skipped += 1;
+        continue;
+      }
+
+      const isException = Boolean(parsed.exception);
+      const domains = parsed.domains?.children ?? [];
+
+      if (domains.length === 0) {
+        if (isException) {
+          genericExceptions.add(selector);
+        } else if (category === 'annoyances') {
+          genericAnnoyances.add(selector);
+        } else {
+          genericAds.add(selector);
+        }
+        continue;
+      }
+
+      const positiveDomains = [];
+      const excludedDomains = [];
+      for (const domNode of domains) {
+        const domainVal = domNode.value?.toLowerCase();
+        if (!domainVal || domainVal.includes('*')) continue;
+        if (domNode.exception) {
+          excludedDomains.push(domainVal);
+        } else {
+          positiveDomains.push(domainVal);
+        }
+      }
+
+      // Generic rule with domain exclusions like ~example.com##.ad
+      if (positiveDomains.length === 0 && excludedDomains.length > 0 && !isException) {
+        if (category === 'annoyances') {
+          genericAnnoyances.add(selector);
+        } else {
+          genericAds.add(selector);
+        }
+        for (const exDom of excludedDomains) {
+          ensureDomainEntry(exDom).exceptions.push(selector);
+          addSelectorExclusion(selector, exDom);
+        }
+        continue;
+      }
+
+      for (const posDom of positiveDomains) {
+        const entry = ensureDomainEntry(posDom);
+        if (isException) {
+          entry.exceptions.push(selector);
+          addSelectorExclusion(selector, posDom);
+        } else if (category === 'annoyances') {
+          entry.annoyances.push(selector);
+        } else {
+          entry.ads.push(selector);
+        }
+      }
+      for (const exDom of excludedDomains) {
+        ensureDomainEntry(exDom).exceptions.push(selector);
+        addSelectorExclusion(selector, exDom);
+      }
+    }
+  }
+
+  for (const ex of genericExceptions) {
+    genericAds.delete(ex);
+    genericAnnoyances.delete(ex);
+  }
+
+  // Move generic selectors that have site-specific `#@#` exclusions out of the
+  // unconditional CSS stylesheets so those sites are never broken.
+  const conditionalAds = [];
+  const conditionalAnnoyances = [];
+
+  for (const [selector, excludedSet] of selectorExclusions.entries()) {
+    const excludedDomains = [...excludedSet];
+    if (genericAds.has(selector)) {
+      genericAds.delete(selector);
+      conditionalAds.push({ selector, excludedDomains });
+    }
+    if (genericAnnoyances.has(selector)) {
+      genericAnnoyances.delete(selector);
+      conditionalAnnoyances.push({ selector, excludedDomains });
+    }
+  }
+
+  // Clean up domain entries and remove domain rules cancelled by own exception
+  for (const [dom, entry] of Object.entries(domainRules)) {
+    const exSet = new Set(entry.exceptions);
+    entry.ads = [...new Set(entry.ads)].filter((sel) => !exSet.has(sel));
+    entry.annoyances = [...new Set(entry.annoyances)].filter((sel) => !exSet.has(sel));
+    entry.exceptions = [...exSet];
+    if (entry.ads.length === 0) delete entry.ads;
+    if (entry.annoyances.length === 0) delete entry.annoyances;
+    if (entry.exceptions.length === 0) delete entry.exceptions;
+    if (Object.keys(entry).length === 0) delete domainRules[dom];
+  }
+
+  return {
+    genericAds: [...genericAds],
+    genericAnnoyances: [...genericAnnoyances],
+    conditionalGeneric: {
+      ads: conditionalAds,
+      annoyances: conditionalAnnoyances,
+    },
+    domainRules,
+    stats: {
+      genericAds: genericAds.size,
+      genericAnnoyances: genericAnnoyances.size,
+      conditionalAds: conditionalAds.length,
+      conditionalAnnoyances: conditionalAnnoyances.length,
+      domains: Object.keys(domainRules).length,
+      skipped,
+    },
+  };
+}
+
+/**
+ * Formats an array of validated CSS selectors into standalone CSS rules so a
+ * single browser quirk never invalidates unrelated selectors.
+ */
+export function buildCssPayload(selectors) {
+  return selectors.map((sel) => `${sel}{display:none!important}`).join('\n');
+}
+
+/**
+ * Offsets rule IDs by a base value and verifies every rule ID is a positive integer.
+ */
+export function assignRuleIds(rules, offset = 0) {
+  const seen = new Set();
+  return rules.map((rule, index) => {
+    const id = offset + index + 1;
+    if (seen.has(id)) {
+      throw new Error(`Duplicate rule ID detected: ${id}`);
+    }
+    seen.add(id);
+    return { ...rule, id };
+  });
+}
+
+/**
+ * Validates that a DNR ruleset obeys Chrome MV3 structural & quota constraints.
+ */
+export function validateDnrRuleset(rules, { maxRules = 330000, maxRegexRules = 1000 } = {}) {
+  const seenIds = new Set();
+  let regexCount = 0;
+
+  for (const rule of rules) {
+    if (!Number.isInteger(rule.id) || rule.id < 1) {
+      throw new Error(`Invalid DNR rule id: ${rule.id}`);
+    }
+    if (seenIds.has(rule.id)) {
+      throw new Error(`Duplicate DNR rule id: ${rule.id}`);
+    }
+    seenIds.add(rule.id);
+
+    if (!rule.action?.type) {
+      throw new Error(`Missing action.type on rule ${rule.id}`);
+    }
+    if (!rule.condition || typeof rule.condition !== 'object') {
+      throw new Error(`Missing condition on rule ${rule.id}`);
+    }
+    if (rule.condition.regexFilter) {
+      regexCount += 1;
+    }
+  }
+
+  if (rules.length > maxRules) {
+    throw new Error(`Ruleset exceeds maxRules (${rules.length} > ${maxRules})`);
+  }
+  if (regexCount > maxRegexRules) {
+    throw new Error(`Ruleset exceeds maxRegexRules (${regexCount} > ${maxRegexRules})`);
+  }
+
+  return { count: rules.length, regexCount };
+}
+
+/**
+ * Curated high-priority redirect rules so broken third-party ad SDK calls
+ * resolve cleanly to local no-op stubs instead of stalling page scripts.
+ */
+export function buildCuratedRedirectsRuleset(idOffset = 300000) {
+  const raw = [
+    {
+      priority: 2000000,
+      action: {
+        type: 'redirect',
+        redirect: { extensionPath: '/resources/googlesyndication-adsbygoogle.js' },
+      },
+      condition: {
+        urlFilter: '||pagead2.googlesyndication.com/pagead/js/adsbygoogle.js',
+        resourceTypes: ['script'],
+      },
+    },
+    {
+      priority: 2000000,
+      action: {
+        type: 'redirect',
+        redirect: { extensionPath: '/resources/googletagservices-gpt.js' },
+      },
+      condition: {
+        urlFilter: '||securepubads.g.doubleclick.net/tag/js/gpt.js',
+        resourceTypes: ['script'],
+      },
+    },
+    {
+      priority: 2000000,
+      action: {
+        type: 'redirect',
+        redirect: { extensionPath: '/resources/googletagservices-gpt.js' },
+      },
+      condition: {
+        urlFilter: '||www.googletagservices.com/tag/js/gpt.js',
+        resourceTypes: ['script'],
+      },
+    },
+    {
+      priority: 2000000,
+      action: {
+        type: 'redirect',
+        redirect: { extensionPath: '/resources/google-ima3.js' },
+      },
+      condition: {
+        urlFilter: '||imasdk.googleapis.com/js/sdkloader/ima3.js',
+        resourceTypes: ['script'],
+      },
+    },
+    {
+      priority: 2000000,
+      action: {
+        type: 'redirect',
+        redirect: { extensionPath: '/resources/google-analytics.js' },
+      },
+      condition: {
+        urlFilter: '||www.google-analytics.com/analytics.js',
+        resourceTypes: ['script'],
+      },
+    },
+  ];
+  return assignRuleIds(raw, idOffset);
+}
+
+async function syncRedirectResources(allRulesets) {
+  await fs.mkdir(RESOURCES_DIR, { recursive: true });
+  const neededFiles = new Set(CORE_STUBS);
+
+  for (const rules of allRulesets) {
+    for (const rule of rules) {
+      const extPath = rule.action?.redirect?.extensionPath;
+      if (extPath?.startsWith('/resources/')) {
+        neededFiles.add(path.basename(extPath));
+      }
+    }
+  }
+
+  for (const filename of neededFiles) {
+    const src = path.join(SCRIPTLET_REDIRECTS_DIR, filename);
+    const dst = path.join(RESOURCES_DIR, filename);
+    try {
+      await fs.copyFile(src, dst);
+    } catch (err) {
+      throw new Error(`Missing redirect resource '${filename}' in ${SCRIPTLET_REDIRECTS_DIR}: ${err.message}`);
+    }
+  }
+  return neededFiles.size;
+}
+
+export async function compileAllRules() {
+  const config = JSON.parse(await fs.readFile(SOURCES_PATH, 'utf8'));
+  await fs.mkdir(RULESETS_DIR, { recursive: true });
+
+  const converter = new FilterConverter();
+  const compiledRulesets = [];
+  const taggedTexts = [];
+  const summary = {
+    generatedAt: new Date().toISOString(),
+    rulesets: {},
+    totalRules: 0,
+    totalRegexRules: 0,
+  };
+
+  for (const [category, spec] of Object.entries(config.categories)) {
+    const filters = [];
+    for (const list of spec.lists) {
+      const filePath = path.join(CACHE_DIR, `${category}-${list.id}.txt`);
+      const text = await fs.readFile(filePath, 'utf8');
+      filters.push(new Filter(list.id, text));
+      taggedTexts.push({ category, text });
+    }
+
+    const [conversion] = await converter.convert(filters, {
+      combine: true,
+      resourcesPath: '/resources',
+      maxNumberOfRules: spec.maxNumberOfRules,
+      maxNumberOfRegexpRules: spec.maxNumberOfRegexpRules,
+      maxNumberOfUnsafeRules: spec.maxNumberOfUnsafeRules,
+    });
+
+    const rawRules = conversion.ruleset.getDeclarativeRules();
+    const rules = assignRuleIds(rawRules, spec.idOffset);
+    const stats = validateDnrRuleset(rules, {
+      maxRules: spec.maxNumberOfRules,
+      maxRegexRules: spec.maxNumberOfRegexpRules,
+    });
+
+    compiledRulesets.push(rules);
+    await fs.writeFile(path.join(RULESETS_DIR, `${spec.rulesetId}.json`), JSON.stringify(rules));
+
+    summary.rulesets[spec.rulesetId] = {
+      rules: stats.count,
+      regexRules: stats.regexCount,
+      errors: conversion.errors.length,
+      limitations: conversion.limitations.map((l) => l.message),
+    };
+    summary.totalRules += stats.count;
+    summary.totalRegexRules += stats.regexCount;
+  }
+
+  const redirects = buildCuratedRedirectsRuleset(300000);
+  const redirectStats = validateDnrRuleset(redirects, { maxRules: 500, maxRegexRules: 0 });
+  compiledRulesets.push(redirects);
+  await fs.writeFile(path.join(RULESETS_DIR, 'redirects.json'), JSON.stringify(redirects));
+  summary.rulesets.redirects = { rules: redirectStats.count, regexRules: 0, errors: 0, limitations: [] };
+  summary.totalRules += redirectStats.count;
+
+  if (summary.totalRegexRules > 1000) {
+    throw new Error(`Combined static regex rules exceed Chrome MV3 limit of 1000 (${summary.totalRegexRules})`);
+  }
+
+  const copiedStubs = await syncRedirectResources(compiledRulesets);
+  summary.redirectStubs = copiedStubs;
+
+  const cosmetic = extractCosmeticRules(taggedTexts);
+  await fs.writeFile(path.join(RULESETS_DIR, 'cosmetic-ads.css'), buildCssPayload(cosmetic.genericAds));
+  await fs.writeFile(path.join(RULESETS_DIR, 'cosmetic-annoyances.css'), buildCssPayload(cosmetic.genericAnnoyances));
+  await fs.writeFile(
+    path.join(RULESETS_DIR, 'cosmetic-domains.json'),
+    JSON.stringify({
+      conditionalGeneric: cosmetic.conditionalGeneric,
+      domains: cosmetic.domainRules,
+    }),
+  );
+  summary.cosmetic = cosmetic.stats;
+
+  await fs.writeFile(path.join(RULESETS_DIR, 'meta.json'), JSON.stringify(summary, null, 2));
+  console.log('Compilation complete:', JSON.stringify(summary, null, 2));
+  return summary;
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) {
+  await compileAllRules();
+}

@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Shadow Blocker — Options &amp; Diagnostics</title>
+  <link rel="stylesheet" href="options.css" />
+</head>
+<body>
+  <main class="page">
+    <header class="header">
+      <div class="brand">
+        <img src="../../icons/icon48.png" alt="Shadow Blocker" />
+        <div>
+          <h1>Shadow Blocker Settings</h1>
+          <p class="muted">Manifest V3 Developer Mode Configuration &amp; Rule Diagnostics</p>
+        </div>
+      </div>
+      <span id="save-status" class="status-pill" hidden>Saved</span>
+    </header>
+
+    <section class="grid">
+      <div class="card">
+        <h2>MV3 Rule Quotas &amp; Build Info</h2>
+        <div id="quotas-grid" class="quotas-grid"></div>
+      </div>
+
+      <div class="card">
+        <h2>Developer URL Match Tester</h2>
+        <p class="muted">Calls <code>chrome.declarativeNetRequest.testMatchOutcome()</code> against live rules.</p>
+        <div class="form-stack">
+          <input id="test-url" type="url" placeholder="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js" />
+          <div class="row">
+            <select id="test-type">
+              <option value="script">script</option>
+              <option value="image">image</option>
+              <option value="xmlhttprequest">xmlhttprequest</option>
+              <option value="sub_frame">sub_frame</option>
+              <option value="main_frame">main_frame</option>
+              <option value="stylesheet">stylesheet</option>
+              <option value="media">media</option>
+            </select>
+            <input id="test-initiator" type="url" placeholder="Initiator (e.g. https://example.com)" />
+            <button id="test-run-btn" class="btn btn-primary">Test URL</button>
+          </div>
+          <pre id="test-output" class="code-out">Enter a URL above and click Test URL.</pre>
+        </div>
+      </div>
+    </section>
+
+    <section class="grid">
+      <div class="card">
+        <h2>Allowlisted Sites (Paused Domains)</h2>
+        <p class="muted">All network blocking and cosmetic hiding are paused on these domains.</p>
+        <div class="row">
+          <input id="allowlist-input" type="text" placeholder="example.com" />
+          <button id="allowlist-add-btn" class="btn btn-secondary">Add Domain</button>
+        </div>
+        <ul id="allowlist-items" class="item-list"></ul>
+      </div>
+
+      <div class="card">
+        <h2>Custom Network Rules</h2>
+        <p class="muted">One rule per line: <code>ads.example.com</code>, <code>||tracker.net^</code>, or <code>@@||allowed.com^</code>.</p>
+        <textarea id="custom-network-text" rows="8" placeholder="||doubleclick.net^&#10;bad-tracker.example&#10;@@||safe-partner.example^"></textarea>
+        <div class="row-end">
+          <button id="save-network-btn" class="btn btn-primary">Save Network Rules</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Custom Cosmetic Rules (Element Picker)</h2>
+      <p class="muted">CSS selectors saved per domain using the interactive Element Picker.</p>
+      <div id="cosmetic-list" class="cosmetic-list"></div>
+    </section>
+  </main>
+  <script type="module" src="options.js"></script>
+</body>
+</html>

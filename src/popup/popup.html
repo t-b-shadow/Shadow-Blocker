@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Shadow Blocker</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <div class="container">
+    <header class="topbar">
+      <div class="brand">
+        <img src="../../icons/icon32.png" alt="Shadow Blocker" class="logo" />
+        <div>
+          <div class="title-row">
+            <h1>Shadow Blocker</h1>
+            <span class="dev-pill">DEV</span>
+          </div>
+          <p id="total-rules-meta" class="subtitle">Loading rulesets...</p>
+        </div>
+      </div>
+      <label class="switch" title="Global Protection">
+        <input type="checkbox" id="global-toggle" />
+        <span class="slider"></span>
+      </label>
+    </header>
+
+    <section class="site-card">
+      <div class="site-info">
+        <span class="label">Current Site</span>
+        <strong id="site-hostname" class="hostname">—</strong>
+      </div>
+      <div class="site-actions">
+        <button id="site-toggle-btn" class="btn btn-secondary" disabled>Pause on site</button>
+      </div>
+    </section>
+
+    <div id="reload-banner" class="reload-banner" hidden>
+      <span>Rule change pending for this tab.</span>
+      <button id="reload-tab-btn" class="btn-link">Reload tab</button>
+    </div>
+
+    <section class="stats-card">
+      <div class="stat">
+        <span id="blocked-count" class="stat-value">0</span>
+        <span class="stat-label">Blocked on this tab</span>
+      </div>
+      <button id="picker-btn" class="btn btn-primary" disabled>Pick Element</button>
+    </section>
+
+    <section class="layers-card">
+      <div class="layer-row">
+        <div>
+          <div class="layer-title">Ads &amp; Banners</div>
+          <div class="layer-desc">EasyList + Peter Lowe</div>
+        </div>
+        <label class="switch">
+          <input type="checkbox" data-ruleset="ads" />
+          <span class="slider"></span>
+        </label>
+      </div>
+      <div class="layer-row">
+        <div>
+          <div class="layer-title">Trackers &amp; Privacy</div>
+          <div class="layer-desc">EasyPrivacy telemetry blocking</div>
+        </div>
+        <label class="switch">
+          <input type="checkbox" data-ruleset="privacy" />
+          <span class="slider"></span>
+        </label>
+      </div>
+      <div class="layer-row">
+        <div>
+          <div class="layer-title">Cookie Banners &amp; Annoyances</div>
+          <div class="layer-desc">Consent modals &amp; notification nags</div>
+        </div>
+        <label class="switch">
+          <input type="checkbox" data-ruleset="annoyances" />
+          <span class="slider"></span>
+        </label>
+      </div>
+    </section>
+
+    <details class="dev-log" id="dev-log-details">
+      <summary>
+        <span>Developer Match Log</span>
+        <span id="log-count" class="pill-count">0</span>
+      </summary>
+      <div id="log-list" class="log-list">
+        <p class="empty-note">No requests matched on this tab yet.</p>
+      </div>
+    </details>
+
+    <footer class="footer">
+      <button id="options-btn" class="btn btn-ghost">Options &amp; Custom Rules</button>
+    </footer>
+  </div>
+  <script type="module" src="popup.js"></script>
+</body>
+</html>

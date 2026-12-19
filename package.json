@@ -1,0 +1,17 @@
+{
+  "name": "shadow-blocker",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Shadow Blocker - Chrome Manifest V3 ad, tracker, and annoyance blocker for Developer Mode",
+  "scripts": {
+    "fetch-lists": "node build/fetch-lists.mjs",
+    "build-rules": "node build/compile-rules.mjs",
+    "build-dist": "node build/pack-dist.mjs",
+    "update-rules": "npm run fetch-lists && npm run build-rules && npm run build-dist",
+    "test": "node --test tests/*.test.mjs"
+  },
+  "devDependencies": {
+    "@adguard/dnr-converter": "^3.0.1"
+  }
+}
