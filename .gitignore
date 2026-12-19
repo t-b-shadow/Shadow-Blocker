@@ -1,5 +1,7 @@
 node_modules/
 .cache/
 dist/
+release/
 *.log
 .DS_Store
+.directory

@@ -3,12 +3,23 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
+  "license": "MIT",
+  "author": "Md. Mehedi Hasan",
   "description": "Shadow Blocker - Chrome Manifest V3 ad, tracker, and annoyance blocker for Developer Mode",
+  "homepage": "https://github.com/t-b-shadow/Shadow-Blocker",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/t-b-shadow/Shadow-Blocker.git"
+  },
+  "bugs": {
+    "url": "https://github.com/t-b-shadow/Shadow-Blocker/issues"
+  },
   "scripts": {
     "fetch-lists": "node build/fetch-lists.mjs",
     "build-rules": "node build/compile-rules.mjs",
     "build-dist": "node build/pack-dist.mjs",
     "build-compact": "node build/compile-rules.mjs --compact && node build/pack-dist.mjs",
+    "package-release": "node build/package-release.mjs",
     "update-rules": "npm run fetch-lists && npm run build-rules && npm run build-dist",
     "test": "node --test tests/*.test.mjs"
   },

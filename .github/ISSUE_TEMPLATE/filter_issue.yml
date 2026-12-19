@@ -1,0 +1,31 @@
+name: Missed Ad / Annoyance / Filter Issue
+description: Report unblocked ads, cookie banners, popups, or false positives
+title: "[Filter]: "
+labels: ["filters"]
+body:
+  - type: input
+    id: site_url
+    attributes:
+      label: Website Domain / Page URL
+      placeholder: "e.g., https://example.com/article"
+    validations:
+      required: true
+  - type: dropdown
+    id: issue_kind
+    attributes:
+      label: Issue Type
+      options:
+        - Missed banner / native ad
+        - Missed video / YouTube ad or anti-adblock prompt
+        - Unblocked popup / popunder / redirect
+        - Cookie banner / notification nag
+        - Site breakage (false positive)
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: Details & Enabled Rulesets
+      description: Mention which shields, regional lists, or per-site switches / Host Matrix rules were enabled.
+    validations:
+      required: true

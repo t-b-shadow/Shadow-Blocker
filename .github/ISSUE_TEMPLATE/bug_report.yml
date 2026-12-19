@@ -1,0 +1,50 @@
+name: Bug Report
+description: Report broken pages, extension errors, YouTube playback issues, or UI bugs
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: Thank you for reporting an issue in Shadow Blocker!
+  - type: input
+    id: version
+    attributes:
+      label: Extension & Browser Version
+      description: Version shown in chrome://extensions and your Chrome/Chromium version
+      placeholder: "e.g., Shadow Blocker v1.0.0 / Chrome 135 on Linux"
+    validations:
+      required: true
+  - type: dropdown
+    id: build_variant
+    attributes:
+      label: Build Variant
+      options:
+        - Full build (~191k static rules)
+        - Compact build (--compact < 30k rules)
+        - Custom local build
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Clear description of the bug (broken site feature, console error, UI glitch, YouTube stall, etc.)
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: URL (if public) and exact steps to reproduce
+      placeholder: |
+        1. Open ...
+        2. Enable ...
+        3. Observe ...
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: DevTools / Console Output (optional)
+      description: Relevant entries from F12 -> Shadow Blocker tab or extension service-worker console
+      render: text

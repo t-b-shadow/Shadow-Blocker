@@ -1,0 +1,35 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Syntax check JS and MJS files
+        run: find src build tests -type f \( -name '*.js' -o -name '*.mjs' \) -print0 | xargs -0 -n1 node --check
+
+      - name: Run test suite
+        run: npm test
+
+      - name: Build unpacked extension (dist/)
+        run: npm run build-dist
+
+      - name: Verify dist/manifest.json
+        run: node -e "const m=JSON.parse(require('fs').readFileSync('dist/manifest.json','utf8')); if(m.manifest_version!==3) process.exit(1); console.log('Verified manifest v'+m.version);"

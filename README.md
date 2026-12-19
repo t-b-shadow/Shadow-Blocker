@@ -51,7 +51,7 @@ Shadow Blocker runs natively on Chrome's `declarativeNetRequest` engine with pre
 - **DNR Compilation (`compile-rules.mjs`):** Uses `@adguard/dnr-converter` (`FilterConverter`) with `resourcesPath: '/resources'` to translate *EasyList*, *Peter Lowe*, *EasyPrivacy*, *uAssets Quick Fixes*, *EasyList Cookie*, *Fanboy Notifications*, *URLHaus Malware*, *Phishing Filter*, and *NoCoin* into Chrome MV3 JSON rulesets (`ads`: `1+`, `privacy`: `100,001+`, `annoyances`: `200,001+`, `redirects`: `300,001+`, `security`: `400,001+`) within Chrome's `1,000` regex-rule cap. Supports `--compact` (`npm run build-compact`) to cap static rules under Chrome's `30,000` guaranteed floor for multi-blocker profiles.
 - **Cosmetic, Procedural & Scriptlet Compilation (`extractCosmeticRules`, `extractProceduralRules`, `extractAndBundleScriptlets`):**
   - Parses standard CSS rules (`>`, `:has(...)`) with `@adguard/agtree` (`CosmeticRuleParser`), splitting `#@#` domain-contested generic rules into `conditionalGeneric`.
-  - Uses shared [procedural-parser.js](file:///mnt/Mehedi/mehedi/shadow_blocker/src/background/procedural-parser.js) to parse `#?#` and extended cosmetic rules (`:has-text()`, `:-abp-contains()`, `:has(...:has-text(...))`, `:upward()`, `:matches-css()`, `:style()`, `:remove-attr()`, `:remove()`) plus curated social/shopping Sponsored rules (`x.com`, `linkedin.com`, `reddit.com`, `facebook.com`, `amazon.com`) into `rulesets/procedural-rules.json`.
+  - Uses shared [procedural-parser.js](src/background/procedural-parser.js) to parse `#?#` and extended cosmetic rules (`:has-text()`, `:-abp-contains()`, `:has(...:has-text(...))`, `:upward()`, `:matches-css()`, `:style()`, `:remove-attr()`, `:remove()`) plus curated social/shopping Sponsored rules (`x.com`, `linkedin.com`, `reddit.com`, `facebook.com`, `amazon.com`) into `rulesets/procedural-rules.json`.
   - Converts `##+js(...)` and `#%#//scriptlet(...)` anti-adblock rules via `@adguard/scriptlets` (`convertScriptletToAdg` + `scriptlets.getScriptletFunction`) into a zero-`eval` static bundle (`rulesets/scriptlets-bundle.js`) supporting `#@#+js(...)` exclusions, registered in `MAIN` world via `chrome.scripting.registerContentScripts` when `scriptletsEnabled` is active.
 - **Redirect Resource Sync (`syncRedirectResources`):** Copies required stub files from `@adguard/scriptlets/dist/redirect-files` into `resources/` and preserves custom local stubs (`youtube-ad-status.js`).
 
@@ -214,6 +214,7 @@ npm run update-rules
 | `npm run build-rules` | Compiles cached lists into `rulesets/*.json`, cosmetic CSS/domain maps, and syncs `resources/`. |
 | `npm run build-dist` | Assembles a clean, ready-to-load unpacked extension directory at `dist/`. |
 | `npm run build-compact` | Compiles `< 30k` guaranteed-static rules (`--compact`) and builds `dist/`. |
+| `npm run package-release` | Creates full & compact `.zip` release bundles + `SHA256SUMS.txt` inside `release/`. |
 | `npm run update-rules` | Runs `fetch-lists`, `build-rules`, and `build-dist` in sequence. |
 | `npm test` | Runs all 11 unit & integration suites via Node's built-in test runner (`node --test`). |
 
@@ -252,3 +253,12 @@ npm run update-rules
 
 - **Automated Browser E2E Verification:** Add Playwright/Puppeteer tests launching Chromium with `--load-extension=./dist` to verify live network blocking, YouTube playback, Element Picker persistence, Host Matrix rules, and popup/settings toggles automatically.
 - **Cross-Browser Packaging & CWS Build Mode:** Add a production build flag (`--release`) to strip `declarativeNetRequestFeedback` and emit browser-specific manifest adjustments for Firefox MV3 / Edge.
+
+---
+
+## License & Community
+
+- **License:** [MIT License](LICENSE) (original extension source code).
+- **Third-Party Filter Lists & Tools:** See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for upstream filter list credits and licensing notes.
+- **Release History:** See [CHANGELOG.md](CHANGELOG.md).
+- **Contributing & Security:** See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md).
