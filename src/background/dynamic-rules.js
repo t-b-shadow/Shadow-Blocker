@@ -38,12 +38,42 @@ export const TRACKING_QUERY_PARAMS = [
   'mkt_tok',
 ];
 
+const UNSUPPORTED_RE2_RE = /(?:\(\?[=!<]|\(\?<|\\\d)/;
+
+function isRuleSuppressedByBadfilter(rule, badfilters) {
+  if (!rule || badfilters.length === 0) return false;
+  const cond = rule.condition || {};
+
+  return badfilters.some((bf) => {
+    const bfCond = bf.condition || {};
+    let targetMatch = false;
+
+    if (bfCond.requestDomains && cond.requestDomains) {
+      targetMatch = bfCond.requestDomains.some((d) => cond.requestDomains.includes(d));
+    } else if (bfCond.urlFilter && cond.urlFilter) {
+      targetMatch = bfCond.urlFilter === cond.urlFilter;
+    } else if (bfCond.regexFilter && cond.regexFilter) {
+      targetMatch = bfCond.regexFilter === cond.regexFilter;
+    }
+    if (!targetMatch) return false;
+
+    if (bfCond.domainType && cond.domainType && bfCond.domainType !== cond.domainType) {
+      return false;
+    }
+    if (bfCond.resourceTypes && cond.resourceTypes) {
+      const overlap = bfCond.resourceTypes.some((t) => cond.resourceTypes.includes(t));
+      if (!overlap) return false;
+    }
+    return true;
+  });
+}
+
 /**
  * Parses a single user-entered network rule line into a Chrome DNR rule
  * condition+action payload (without ID). Supports plain domains ("ads.foo.com"),
  * ABP domain rules ("||ads.foo.com^"), allow rules ("@@||ok.foo.com^"),
- * URL filter patterns ("*://foo.com/ads/*"), and full ABP modifiers
- * ("$script,third-party,domain=...,removeparam=...,csp=...,document").
+ * URL filter patterns ("*://foo.com/ads/*"), RE2 /regex/ rules, and full ABP
+ * modifiers ("$script,3p,domain=...,removeparam=...,csp=...,document,badfilter").
  */
 export function parseCustomNetworkRule(rawLine) {
   if (typeof rawLine !== 'string') return null;
@@ -56,13 +86,42 @@ export function parseCustomNetworkRule(rawLine) {
 
   let modText = '';
   const dollarIdx = body.lastIndexOf('$');
-  if (dollarIdx > 0) {
+  if (dollarIdx > 0 && !body.endsWith('/')) {
     modText = body.slice(dollarIdx + 1).trim();
     body = body.slice(0, dollarIdx).trim();
     if (!body || !modText) return null;
   }
 
   const priority = isAllow ? RULE_PRIORITY.ALLOWLIST : RULE_PRIORITY.USER_BLOCK;
+
+  // Regex filter: /pattern/ or /pattern/$modifiers
+  if (body.startsWith('/') && body.endsWith('/') && body.length > 2) {
+    const regex = body.slice(1, -1);
+    if (!regex || regex.length > 350 || UNSUPPORTED_RE2_RE.test(regex)) {
+      return null;
+    }
+    try {
+      new RegExp(regex);
+    } catch {
+      return null;
+    }
+
+    const parsedMod = modText
+      ? parseFilterModifiers(modText, { isAllow, allowUnsafe: true, defaultResourceTypes: SUBRESOURCE_TYPES })
+      : { condition: { resourceTypes: SUBRESOURCE_TYPES }, action: { type: isAllow ? 'allow' : 'block' } };
+    if (!parsedMod) return null;
+
+    const rule = {
+      priority,
+      action: parsedMod.action,
+      condition: {
+        ...parsedMod.condition,
+        regexFilter: regex,
+      },
+    };
+    if (parsedMod.isBadfilter) rule.isBadfilter = true;
+    return rule;
+  }
 
   const domainCandidate = body.startsWith('||') && body.endsWith('^') && !body.includes('/')
     ? body.slice(2, -1)
@@ -75,7 +134,7 @@ export function parseCustomNetworkRule(rawLine) {
         ? parseFilterModifiers(modText, { isAllow, allowUnsafe: true, defaultResourceTypes: ALL_RESOURCE_TYPES })
         : { condition: { resourceTypes: ALL_RESOURCE_TYPES }, action: { type: isAllow ? 'allow' : 'block' } };
       if (!parsedMod) return null;
-      return {
+      const rule = {
         priority,
         action: parsedMod.action,
         condition: {
@@ -83,6 +142,8 @@ export function parseCustomNetworkRule(rawLine) {
           requestDomains: [domain],
         },
       };
+      if (parsedMod.isBadfilter) rule.isBadfilter = true;
+      return rule;
     }
   }
 
@@ -95,7 +156,7 @@ export function parseCustomNetworkRule(rawLine) {
     : { condition: { resourceTypes: SUBRESOURCE_TYPES }, action: { type: isAllow ? 'allow' : 'block' } };
   if (!parsedMod) return null;
 
-  return {
+  const rule = {
     priority,
     action: parsedMod.action,
     condition: {
@@ -103,13 +164,16 @@ export function parseCustomNetworkRule(rawLine) {
       urlFilter: body,
     },
   };
+  if (parsedMod.isBadfilter) rule.isBadfilter = true;
+  return rule;
 }
 
 /**
- * Builds the dynamic DNR rule array from tracking stripper, allowlist,
- * custom user rules, and enabled runtime filter subscriptions.
+ * Builds the dynamic DNR rule array from tracking strippers, ETag/header hardening,
+ * allowlist, site policies, 3p host matrix, custom user rules ($badfilter//regex/),
+ * quick-fixes, and enabled runtime filter subscriptions.
  */
-export function buildDynamicRules(settings, subscriptions = []) {
+export function buildDynamicRules(settings, subscriptions = [], quickFixes = null) {
   if (!settings.enabledGlobal) {
     return [];
   }
@@ -187,6 +251,27 @@ export function buildDynamicRules(settings, subscriptions = []) {
     });
   }
 
+  if (settings.features?.stripEtagHeaders === true) {
+    const cond = {
+      urlFilter: '|http*',
+      domainType: 'thirdParty',
+      resourceTypes: SUBRESOURCE_TYPES,
+    };
+    if (settings.allowlistedDomains.length > 0) {
+      cond.excludedInitiatorDomains = settings.allowlistedDomains.slice(0, 4000);
+    }
+    rules.push({
+      id: DYNAMIC_ID_BASE.HEADER_ETAG,
+      priority: RULE_PRIORITY.HEADER_HARDENING,
+      action: {
+        type: 'modifyHeaders',
+        requestHeaders: [{ header: 'if-none-match', operation: 'remove' }],
+        responseHeaders: [{ header: 'etag', operation: 'remove' }],
+      },
+      condition: cond,
+    });
+  }
+
   const allowlist = settings.allowlistedDomains.slice(0, 4000);
 
   allowlist.forEach((domain, idx) => {
@@ -213,7 +298,7 @@ export function buildDynamicRules(settings, subscriptions = []) {
 
   // Per-site granular mode overrides (3p scripts, 3p frames, remote fonts)
   let policyOffset = 0;
-  const maxPolicyRules = 990;
+  const maxPolicyRules = 490;
   for (const [rawHost, policy] of Object.entries(settings.sitePolicies ?? {})) {
     const host = normalizeDomain(rawHost);
     if (!host || !policy) continue;
@@ -260,17 +345,67 @@ export function buildDynamicRules(settings, subscriptions = []) {
     }
   }
 
-  const maxCustom = 9000;
-  let customOffset = 0;
+  // uBO-style 3rd-party host matrix (siteHost -> 3p host block/allow)
+  let matrixOffset = 0;
+  const maxMatrixRules = 490;
+  for (const [rawSite, rawTargets] of Object.entries(settings.hostMatrix ?? {})) {
+    const siteHost = normalizeDomain(rawSite);
+    if (!siteHost || !rawTargets || allowlist.includes(siteHost)) continue;
+    for (const [rawTp, mode] of Object.entries(rawTargets)) {
+      if (matrixOffset >= maxMatrixRules) break;
+      const tpHost = normalizeDomain(rawTp);
+      if (!tpHost || (mode !== 'block' && mode !== 'allow')) continue;
+      rules.push({
+        id: DYNAMIC_ID_BASE.HOST_MATRIX + matrixOffset,
+        priority: mode === 'allow' ? RULE_PRIORITY.HOST_MATRIX_ALLOW : RULE_PRIORITY.HOST_MATRIX_BLOCK,
+        action: { type: mode },
+        condition: {
+          initiatorDomains: [siteHost],
+          requestDomains: [tpHost],
+          resourceTypes: SUBRESOURCE_TYPES,
+        },
+      });
+      matrixOffset += 1;
+    }
+    if (matrixOffset >= maxMatrixRules) break;
+  }
+
+  const parsedCustom = [];
+  const badfilters = [];
   for (const rawRule of settings.customNetworkRules) {
-    if (customOffset >= maxCustom) break;
     const parsed = parseCustomNetworkRule(rawRule);
     if (!parsed) continue;
+    if (parsed.isBadfilter) {
+      badfilters.push(parsed);
+    } else {
+      parsedCustom.push(parsed);
+    }
+  }
+
+  const maxCustom = 9000;
+  let customOffset = 0;
+  for (const parsed of parsedCustom) {
+    if (customOffset >= maxCustom) break;
+    if (isRuleSuppressedByBadfilter(parsed, badfilters)) continue;
     rules.push({
       id: DYNAMIC_ID_BASE.USER_BLOCK + customOffset,
       ...parsed,
     });
     customOffset += 1;
+  }
+
+  if (settings.features?.autoSyncQuickFixes !== false && Array.isArray(quickFixes?.networkRules)) {
+    const maxQuick = 500;
+    let quickOffset = 0;
+    for (const qRule of quickFixes.networkRules) {
+      if (quickOffset >= maxQuick) break;
+      if (isRuleSuppressedByBadfilter(qRule, badfilters)) continue;
+      rules.push({
+        id: DYNAMIC_ID_BASE.QUICK_FIXES + quickOffset,
+        ...qRule,
+      });
+      quickOffset += 1;
+    }
   }
 
   const maxSubRules = 9000;
@@ -279,6 +414,7 @@ export function buildDynamicRules(settings, subscriptions = []) {
     if (!sub?.enabled || !Array.isArray(sub.networkRules)) continue;
     for (const rule of sub.networkRules) {
       if (subOffset >= maxSubRules) break;
+      if (isRuleSuppressedByBadfilter(rule, badfilters)) continue;
       rules.push({
         id: DYNAMIC_ID_BASE.SUBSCRIPTION + subOffset,
         ...rule,
@@ -330,10 +466,10 @@ export async function syncEnabledStaticRulesets(settings) {
   });
 }
 
-export async function syncDynamicRules(settings, subscriptions = []) {
+export async function syncDynamicRules(settings, subscriptions = [], quickFixes = null) {
   const existing = await chrome.declarativeNetRequest.getDynamicRules();
   const removeRuleIds = existing.map((rule) => rule.id);
-  const addRules = buildDynamicRules(settings, subscriptions);
+  const addRules = buildDynamicRules(settings, subscriptions, quickFixes);
 
   await chrome.declarativeNetRequest.updateDynamicRules({
     removeRuleIds,
@@ -425,10 +561,10 @@ export async function syncCosmeticContentScripts(settings, sessionAllowlisted = 
   }
 }
 
-export async function syncAllRulesWithChrome(settings, subscriptions = [], sessionAllowlisted = []) {
+export async function syncAllRulesWithChrome(settings, subscriptions = [], sessionAllowlisted = [], quickFixes = null) {
   await Promise.all([
     syncEnabledStaticRulesets(settings),
-    syncDynamicRules(settings, subscriptions),
+    syncDynamicRules(settings, subscriptions, quickFixes),
     syncCosmeticContentScripts(settings, sessionAllowlisted),
   ]);
 }

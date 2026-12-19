@@ -5,6 +5,40 @@ import { Filter, FilterConverter } from '@adguard/dnr-converter';
 import { CosmeticRuleParser, CosmeticRuleType, QuoteUtils } from '@adguard/agtree';
 import { convertScriptletToAdg } from '@adguard/scriptlets/converters';
 import { scriptlets } from '@adguard/scriptlets';
+import {
+  UNSUPPORTED_COSMETIC_PATTERN,
+  parseProceduralSelector,
+} from '../src/background/procedural-parser.js';
+
+export { parseProceduralSelector };
+
+export const COMPACT_RULE_BUDGETS = {
+  ads: 14000,
+  privacy: 8500,
+  annoyances: 2000,
+  security: 5400,
+};
+
+/**
+ * Trims a compiled DNR rule array under a strict ceiling (`--compact` 30k-safe build),
+ * preserving `allow`/`allowAllRequests` exceptions first.
+ */
+export function trimRulesForCompactBudget(rules, maxRules) {
+  if (!Array.isArray(rules) || rules.length <= maxRules) return rules;
+  const allows = [];
+  const others = [];
+  for (const r of rules) {
+    if (r?.action?.type === 'allow' || r?.action?.type === 'allowAllRequests') {
+      allows.push(r);
+    } else {
+      others.push(r);
+    }
+  }
+  if (allows.length >= maxRules) {
+    return allows.slice(0, maxRules);
+  }
+  return [...allows, ...others.slice(0, maxRules - allows.length)];
+}
 
 const ROOT_DIR = path.resolve(import.meta.dirname, '..');
 const SOURCES_PATH = path.join(ROOT_DIR, 'build', 'sources.json');
@@ -37,8 +71,6 @@ const CORE_STUBS = [
 ];
 
 const CUSTOM_LOCAL_STUBS = new Set(['youtube-ad-status.js']);
-
-const UNSUPPORTED_COSMETIC_PATTERN = /(?::-abp-|:has-text\(|:matches-css|:matches-path|:matches-attr|:upward\(|:xpath\(|:remove\(|:style\(|:nth-ancestor\(|:watch-attr\(|\[-\w+-|\$\$|\{\s*remove:)/i;
 
 /**
  * Checks whether a CSS selector extracted from an adblock cosmetic rule is
@@ -242,150 +274,6 @@ export function extractCosmeticRules(taggedFilterTexts) {
   };
 }
 
-/**
- * Parses a balanced argument starting at the opening '(' index `openIdx`.
- * Returns `{ arg, endIdx }` or null if unbalanced.
- */
-function readBalancedParens(str, openIdx) {
-  if (str[openIdx] !== '(') return null;
-  let depth = 0;
-  let quote = null;
-  for (let i = openIdx; i < str.length; i += 1) {
-    const ch = str[i];
-    if (quote) {
-      if (ch === '\\' && i + 1 < str.length) {
-        i += 1;
-        continue;
-      }
-      if (ch === quote) quote = null;
-      continue;
-    }
-    if (ch === '"' || ch === "'") {
-      quote = ch;
-    } else if (ch === '(') {
-      depth += 1;
-    } else if (ch === ')') {
-      depth -= 1;
-      if (depth === 0) {
-        return { arg: str.slice(openIdx + 1, i), endIdx: i };
-      }
-    }
-  }
-  return null;
-}
-
-/**
- * Validates and normalizes a text matcher (literal substring or `/regex/flags`).
- */
-function parseTextPattern(raw) {
-  const trimmed = raw.trim();
-  if (!trimmed) return null;
-  if (trimmed.startsWith('/') && trimmed.lastIndexOf('/') > 0) {
-    const lastSlash = trimmed.lastIndexOf('/');
-    const pattern = trimmed.slice(1, lastSlash);
-    const flags = trimmed.slice(lastSlash + 1);
-    try {
-      new RegExp(pattern, flags);
-      return { isRegex: true, pattern, flags };
-    } catch {
-      return null;
-    }
-  }
-  const unquoted = (
-    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
-    (trimmed.startsWith("'") && trimmed.endsWith("'"))
-  )
-    ? trimmed.slice(1, -1)
-    : trimmed;
-  return unquoted ? { isRegex: false, text: unquoted } : null;
-}
-
-const PROC_OP_NAMES = [':has-text(', ':-abp-contains(', ':upward(', ':matches-css(', ':remove(', ':has(', ':-abp-has('];
-
-/**
- * Parses a procedural selector body into `{ baseSelector, ops }` or null if unsupported.
- */
-export function parseProceduralSelector(rawBody) {
-  const body = rawBody?.trim();
-  if (!body || body.length > 500) return null;
-
-  // Find earliest procedural token index
-  let firstIdx = -1;
-  for (const tok of PROC_OP_NAMES) {
-    const idx = body.indexOf(tok);
-    if (idx !== -1 && (firstIdx === -1 || idx < firstIdx)) {
-      firstIdx = idx;
-    }
-  }
-  if (firstIdx <= 0) return null;
-
-  const baseSelector = body.slice(0, firstIdx).trim();
-  if (!baseSelector || baseSelector.endsWith('>') || baseSelector.endsWith('+')) {
-    return null;
-  }
-
-  let cursor = firstIdx;
-  const ops = [];
-
-  while (cursor < body.length) {
-    const rest = body.slice(cursor);
-    const matchedTok = PROC_OP_NAMES.find((tok) => rest.startsWith(tok));
-    if (!matchedTok) return null;
-
-    const openIdx = cursor + matchedTok.length - 1;
-    const balanced = readBalancedParens(body, openIdx);
-    if (!balanced) return null;
-
-    const arg = balanced.arg.trim();
-    if (matchedTok === ':has-text(' || matchedTok === ':-abp-contains(') {
-      const matcher = parseTextPattern(arg);
-      if (!matcher) return null;
-      ops.push({ type: 'has-text', matcher });
-    } else if (matchedTok === ':upward(') {
-      if (/^\d+$/.test(arg)) {
-        const steps = Number(arg);
-        if (steps < 1 || steps > 15) return null;
-        ops.push({ type: 'upward', steps });
-      } else if (arg) {
-        ops.push({ type: 'upward', selector: arg });
-      } else {
-        return null;
-      }
-    } else if (matchedTok === ':remove(') {
-      ops.push({ type: 'remove' });
-    } else if (matchedTok === ':matches-css(') {
-      const colonIdx = arg.indexOf(':');
-      if (colonIdx <= 0) return null;
-      ops.push({
-        type: 'matches-css',
-        prop: arg.slice(0, colonIdx).trim(),
-        value: arg.slice(colonIdx + 1).trim(),
-      });
-    } else if (matchedTok === ':has(' || matchedTok === ':-abp-has(') {
-      const innerTextIdx = arg.indexOf(':has-text(') !== -1
-        ? arg.indexOf(':has-text(')
-        : arg.indexOf(':-abp-contains(');
-      if (innerTextIdx !== -1) {
-        const innerSel = arg.slice(0, innerTextIdx).trim();
-        const innerOpen = arg.indexOf('(', innerTextIdx);
-        const innerBal = readBalancedParens(arg, innerOpen);
-        if (!innerSel || !innerBal || innerBal.endIdx !== arg.length - 1) return null;
-        const matcher = parseTextPattern(innerBal.arg);
-        if (!matcher) return null;
-        ops.push({ type: 'has', selector: innerSel, matcher });
-      } else if (arg && !UNSUPPORTED_COSMETIC_PATTERN.test(arg)) {
-        ops.push({ type: 'has', selector: arg });
-      } else {
-        return null;
-      }
-    }
-
-    cursor = balanced.endIdx + 1;
-  }
-
-  return ops.length > 0 ? { baseSelector, ops } : null;
-}
-
 const CURATED_SOCIAL_PROCEDURAL = {
   'x.com': [
     {
@@ -459,6 +347,8 @@ export function extractProceduralRules(taggedFilterTexts) {
             line.includes(':-abp-contains(') ||
             line.includes(':upward(') ||
             line.includes(':remove(') ||
+            line.includes(':style(') ||
+            line.includes(':remove-attr(') ||
             line.includes(':matches-css(')));
       if (!hasProcToken) continue;
 
@@ -1058,7 +948,7 @@ async function syncRedirectResources(allRulesets) {
   return neededFiles.size;
 }
 
-export async function compileAllRules() {
+export async function compileAllRules({ compact = process.argv.includes('--compact') } = {}) {
   const config = JSON.parse(await fs.readFile(SOURCES_PATH, 'utf8'));
   await fs.mkdir(RULESETS_DIR, { recursive: true });
 
@@ -1067,6 +957,7 @@ export async function compileAllRules() {
   const taggedTexts = [];
   const summary = {
     generatedAt: new Date().toISOString(),
+    compactMode: Boolean(compact),
     rulesets: {},
     totalRules: 0,
     totalRegexRules: 0,
@@ -1123,6 +1014,11 @@ export async function compileAllRules() {
       }
       finalRawRules = expanded;
       maxAllowedRules = 95000;
+    }
+
+    if (compact && COMPACT_RULE_BUDGETS[spec.rulesetId]) {
+      maxAllowedRules = COMPACT_RULE_BUDGETS[spec.rulesetId];
+      finalRawRules = trimRulesForCompactBudget(finalRawRules, maxAllowedRules);
     }
 
     const rules = assignRuleIds(finalRawRules, spec.idOffset);

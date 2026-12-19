@@ -2,11 +2,14 @@ export const STATIC_RULESET_IDS = ['ads', 'privacy', 'annoyances', 'security', '
 
 export const RULE_PRIORITY = {
   ALLOWLIST: 10000000,
+  HOST_MATRIX_ALLOW: 4600000,
+  HOST_MATRIX_BLOCK: 4500000,
   SITE_POLICY: 4000000,
   USER_BLOCK: 3000000,
   REDIRECT: 2000000,
   TRACKING_PARAM: 1500000,
   HEADER_HARDENING: 1400000,
+  QUICK_FIXES: 600000,
   SUBSCRIPTION: 500000,
 };
 
@@ -14,10 +17,13 @@ export const DYNAMIC_ID_BASE = {
   TRACKING_STRIPPER: 1,
   HEADER_TRACKING: 2,
   HEADER_REFERER: 3,
+  HEADER_ETAG: 4,
   ALLOWLIST_MAIN: 100,
   ALLOWLIST_INITIATOR: 5000,
   SITE_POLICY: 9000,
+  HOST_MATRIX: 9500,
   USER_BLOCK: 10000,
+  QUICK_FIXES: 19000,
   SUBSCRIPTION: 20000,
 };
 
@@ -27,14 +33,18 @@ export const SITE_POLICY_KEYS = [
   'block3pScripts',
   'block3pFrames',
   'blockRemoteFonts',
+  'blockJavascript',
 ];
 
 export const DEFAULT_FEATURES = {
   stripTrackingParams: true,
   stripTrackingHeaders: true,
   stripThirdPartyReferer: false,
+  stripEtagHeaders: false,
+  blockWebRtcLeak: false,
   unwrapBounceLinks: true,
   autoUpdateSubscriptions: true,
+  autoSyncQuickFixes: true,
   youtubeShield: true,
   youtubeAutoSkip: true,
   unlockCookieScroll: true,
@@ -59,6 +69,7 @@ export const DEFAULT_SETTINGS = {
   features: { ...DEFAULT_FEATURES },
   allowlistedDomains: [],
   sitePolicies: {},
+  hostMatrix: {},
   customNetworkRules: [],
   customCosmeticRules: {},
 };
@@ -149,6 +160,7 @@ export function getSitePolicy(hostname, sitePolicies) {
     block3pScripts: false,
     block3pFrames: false,
     blockRemoteFonts: false,
+    blockJavascript: false,
   };
   if (!hostname || !sitePolicies || typeof sitePolicies !== 'object') {
     return merged;
@@ -176,8 +188,11 @@ export function sanitizeSettings(raw) {
     stripTrackingParams: input.features?.stripTrackingParams !== false,
     stripTrackingHeaders: input.features?.stripTrackingHeaders !== false,
     stripThirdPartyReferer: input.features?.stripThirdPartyReferer === true,
+    stripEtagHeaders: input.features?.stripEtagHeaders === true,
+    blockWebRtcLeak: input.features?.blockWebRtcLeak === true,
     unwrapBounceLinks: input.features?.unwrapBounceLinks !== false,
     autoUpdateSubscriptions: input.features?.autoUpdateSubscriptions !== false,
+    autoSyncQuickFixes: input.features?.autoSyncQuickFixes !== false,
     youtubeShield: input.features?.youtubeShield !== false,
     youtubeAutoSkip: input.features?.youtubeAutoSkip !== false,
     unlockCookieScroll: input.features?.unlockCookieScroll !== false,
@@ -212,6 +227,23 @@ export function sanitizeSettings(raw) {
     }
   }
 
+  const hostMatrix = {};
+  if (input.hostMatrix && typeof input.hostMatrix === 'object') {
+    for (const [rawSite, rawTargets] of Object.entries(input.hostMatrix)) {
+      const siteHost = normalizeDomain(rawSite);
+      if (!siteHost || !rawTargets || typeof rawTargets !== 'object') continue;
+      const cleanedTargets = {};
+      for (const [rawTp, mode] of Object.entries(rawTargets)) {
+        const tpHost = normalizeDomain(rawTp);
+        if (!tpHost || (mode !== 'block' && mode !== 'allow')) continue;
+        cleanedTargets[tpHost] = mode;
+      }
+      if (Object.keys(cleanedTargets).length > 0) {
+        hostMatrix[siteHost] = cleanedTargets;
+      }
+    }
+  }
+
   const customNetworkRules = [...new Set(
     (Array.isArray(input.customNetworkRules) ? input.customNetworkRules : [])
       .map((r) => (typeof r === 'string' ? r.trim() : ''))
@@ -238,6 +270,7 @@ export function sanitizeSettings(raw) {
     features,
     allowlistedDomains,
     sitePolicies,
+    hostMatrix,
     customNetworkRules,
     customCosmeticRules,
   };

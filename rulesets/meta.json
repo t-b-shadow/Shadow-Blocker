@@ -1,5 +1,6 @@
 {
-  "generatedAt": "2026-12-19T09:16:29.626Z",
+  "generatedAt": "2026-12-19T09:36:32.487Z",
+  "compactMode": false,
   "rulesets": {
     "ads": {
       "rules": 58761,
@@ -44,10 +45,10 @@
     "skipped": 580
   },
   "procedural": {
-    "parsed": 370,
-    "domains": 371,
+    "parsed": 388,
+    "domains": 381,
     "generic": 0,
-    "skipped": 30
+    "skipped": 31
   },
   "scriptlets": {
     "parsed": 840,

@@ -16,12 +16,15 @@ const reloadBanner = document.getElementById('reload-banner');
 const reloadTabBtn = document.getElementById('reload-tab-btn');
 const logCountEl = document.getElementById('log-count');
 const logListEl = document.getElementById('log-list');
+const matrixCountEl = document.getElementById('matrix-count');
+const hostMatrixListEl = document.getElementById('host-matrix-list');
 const openDashboardLoggerLink = document.getElementById('open-dashboard-logger-link');
 const optionsBtn = document.getElementById('options-btn');
 const rulesetToggles = [...document.querySelectorAll('input[data-ruleset]')];
 const policyButtons = [...document.querySelectorAll('.policy-pill[data-policy]')];
 
 let currentState = null;
+let loadedThirdPartyHosts = [];
 
 // Instant hydration from window.localStorage before async worker roundtrip
 const cachedStats = readLocalLifetimeStats();
@@ -61,6 +64,113 @@ function renderMatchedLogs(matches) {
 
     card.append(head, urlDiv);
     logListEl.appendChild(card);
+  }
+}
+
+function renderHostMatrix(state) {
+  if (!hostMatrixListEl || !matrixCountEl) return;
+  const { activeTab, settings, siteAllowlisted, siteSessionPaused, blockedHosts, siteMatrix } = state;
+  const siteHost = activeTab?.hostname;
+  const disabled = !siteHost || !settings.enabledGlobal || siteAllowlisted || siteSessionPaused;
+  const blockedSet = new Set(blockedHosts || []);
+
+  const allHosts = new Set([
+    ...(blockedHosts || []),
+    ...loadedThirdPartyHosts,
+    ...Object.keys(siteMatrix || {}),
+  ]);
+  if (siteHost) allHosts.delete(siteHost);
+
+  const sorted = [...allHosts].sort((a, b) => {
+    const aPin = Boolean(siteMatrix?.[a] || blockedSet.has(a));
+    const bPin = Boolean(siteMatrix?.[b] || blockedSet.has(b));
+    if (aPin !== bPin) return aPin ? -1 : 1;
+    return a.localeCompare(b);
+  });
+
+  matrixCountEl.textContent = String(sorted.length);
+  hostMatrixListEl.textContent = '';
+
+  if (sorted.length === 0) {
+    const empty = document.createElement('p');
+    empty.className = 'empty-note';
+    empty.textContent = 'No third-party hosts observed on this tab yet.';
+    hostMatrixListEl.appendChild(empty);
+    return;
+  }
+
+  for (const tpHost of sorted.slice(0, 60)) {
+    const row = document.createElement('div');
+    row.className = 'matrix-row';
+
+    const label = document.createElement('span');
+    label.className = `matrix-host${blockedSet.has(tpHost) ? ' is-blocked' : ''}`;
+    label.textContent = tpHost;
+    label.title = tpHost;
+
+    const currentMode = siteMatrix?.[tpHost] || 'neutral';
+    const seg = document.createElement('div');
+    seg.className = 'matrix-seg';
+
+    for (const [modeVal, shortLabel] of [['block', 'Block'], ['neutral', 'Def'], ['allow', 'Allow']]) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'matrix-btn';
+      btn.textContent = shortLabel;
+      btn.disabled = disabled;
+      if (currentMode === modeVal) {
+        btn.classList.add(`is-${modeVal}-active`);
+      }
+      btn.addEventListener('click', async () => {
+        if (!siteHost) return;
+        btn.disabled = true;
+        try {
+          const res = await sendMessage({
+            type: 'SET_HOST_MATRIX_RULE',
+            hostname: siteHost,
+            targetHost: tpHost,
+            mode: modeVal,
+          });
+          if (res?.ok) {
+            reloadBanner.hidden = false;
+          }
+        } finally {
+          await refresh();
+        }
+      });
+      seg.appendChild(btn);
+    }
+
+    row.append(label, seg);
+    hostMatrixListEl.appendChild(row);
+  }
+}
+
+async function collectLoadedThirdPartyHosts(activeTab) {
+  if (!activeTab?.tabId || !activeTab?.hostname || !chrome.scripting?.executeScript) return;
+  try {
+    const results = await chrome.scripting.executeScript({
+      target: { tabId: activeTab.tabId },
+      func: () => {
+        const hosts = new Set();
+        try {
+          for (const entry of performance.getEntriesByType('resource')) {
+            try {
+              const h = new URL(entry.name).hostname.toLowerCase();
+              if (h) hosts.add(h);
+            } catch {}
+          }
+        } catch {}
+        return [...hosts];
+      },
+    });
+    const raw = results?.[0]?.result;
+    if (Array.isArray(raw)) {
+      loadedThirdPartyHosts = raw.filter((h) => h && h !== activeTab.hostname);
+      if (currentState) renderHostMatrix(currentState);
+    }
+  } catch {
+    // Protected or non-scriptable tab
   }
 }
 
@@ -122,12 +232,16 @@ function renderState(state) {
     lifetimeCountEl.textContent = (synced.totalBlocked ?? 0).toLocaleString();
   }
   renderMatchedLogs(recentMatches ?? []);
+  renderHostMatrix(state);
 }
 
 async function refresh() {
   const res = await sendMessage({ type: 'GET_POPUP_STATE' });
   if (res?.ok) {
     renderState(res);
+    if (loadedThirdPartyHosts.length === 0 && res.activeTab?.tabId) {
+      void collectLoadedThirdPartyHosts(res.activeTab);
+    }
   }
 }
 

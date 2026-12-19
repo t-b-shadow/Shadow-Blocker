@@ -950,6 +950,19 @@ textarea:focus {
   transition: border-color 180ms ease, box-shadow 180ms ease;
 }
 
+.matrix-add-form {
+  display: grid;
+  grid-template-columns: 1fr 1fr auto auto;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.matrix-row-actions {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
 @media (max-width: 860px) {
   .shell {
     grid-template-columns: 1fr;

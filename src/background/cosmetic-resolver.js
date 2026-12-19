@@ -5,16 +5,18 @@ import {
   isDomainInList,
   normalizeDomain,
 } from './storage.js';
+import { parseProceduralSelector } from './procedural-parser.js';
 
 /**
- * Resolves active cosmetic CSS selectors and feature flags for a hostname
- * given the compiled domain index, active subscriptions, and current settings.
+ * Resolves active cosmetic CSS selectors, inline :style rules, YouTube live
+ * quick-fix hints, and feature flags for a hostname.
  */
 export function resolveCosmeticSelectorsForHost(
   hostname,
   cosmeticIndex,
   settings,
   subscriptions = [],
+  quickFixes = null,
 ) {
   const features = settings.features ?? DEFAULT_FEATURES;
   const host = normalizeDomain(hostname);
@@ -22,6 +24,7 @@ export function resolveCosmeticSelectorsForHost(
     return {
       active: false,
       selectors: [],
+      styleRules: [],
       adsEnabled: false,
       annoyancesEnabled: false,
       youtubeShield: false,
@@ -33,6 +36,7 @@ export function resolveCosmeticSelectorsForHost(
       distractionControl: false,
       blockFloatingVideos: false,
       unwrapBounceLinks: false,
+      ytHints: null,
     };
   }
 
@@ -41,6 +45,7 @@ export function resolveCosmeticSelectorsForHost(
   const hierarchy = getDomainHierarchy(host);
   const exceptions = new Set();
   const selectors = new Set();
+  const styleRules = [];
 
   if (cosmeticAllowed) {
     const domainsMap = cosmeticIndex?.domains ?? {};
@@ -95,13 +100,37 @@ export function resolveCosmeticSelectorsForHost(
       }
     }
 
+    if (features.autoSyncQuickFixes !== false && quickFixes) {
+      for (const sel of quickFixes.cosmeticGeneric ?? []) {
+        selectors.add(sel);
+      }
+      for (const candidate of hierarchy) {
+        const qEntry = quickFixes.cosmeticDomains?.[candidate];
+        if (!qEntry) continue;
+        for (const ex of qEntry.exceptions ?? []) {
+          exceptions.add(ex);
+        }
+        for (const sel of qEntry.hide ?? []) {
+          selectors.add(sel);
+        }
+      }
+    }
+
     for (const ex of exceptions) {
       selectors.delete(ex);
     }
 
     for (const candidate of hierarchy) {
       for (const sel of settings.customCosmeticRules[candidate] ?? []) {
-        selectors.add(sel);
+        const parsedExt = parseProceduralSelector(sel);
+        if (!parsedExt) {
+          selectors.add(sel);
+        } else if (parsedExt.ops.length === 1 && parsedExt.ops[0].type === 'style') {
+          styleRules.push({
+            selector: parsedExt.baseSelector,
+            cssText: parsedExt.ops[0].cssText,
+          });
+        }
       }
     }
   }
@@ -125,15 +154,18 @@ export function resolveCosmeticSelectorsForHost(
       cosmeticAllowed && settings.enabledRulesets.annoyances && features.blockFloatingVideos !== false,
     ),
     unwrapBounceLinks: Boolean(features.unwrapBounceLinks !== false),
+    ytHints: features.autoSyncQuickFixes !== false ? (quickFixes?.ytHints ?? null) : null,
+    styleRules,
     selectors: [...selectors],
   };
 }
 
 /**
- * Resolves compiled procedural cosmetic rules (`:has-text`, `:upward`, `:remove`)
+ * Resolves compiled procedural cosmetic rules (`:has-text`, `:upward`, `:remove`,
+ * `:style`, `:remove-attr`) plus user custom extended rules & live quick fixes
  * for a given hostname.
  */
-export function resolveProceduralRulesForHost(hostname, proceduralIndex, settings) {
+export function resolveProceduralRulesForHost(hostname, proceduralIndex, settings, quickFixes = null) {
   const features = settings.features ?? DEFAULT_FEATURES;
   const host = normalizeDomain(hostname);
   if (
@@ -159,6 +191,15 @@ export function resolveProceduralRulesForHost(hostname, proceduralIndex, setting
     const list = domainsMap[candidate];
     if (Array.isArray(list)) {
       rules.push(...list);
+    }
+    if (features.autoSyncQuickFixes !== false && quickFixes?.proceduralDomains?.[candidate]) {
+      rules.push(...quickFixes.proceduralDomains[candidate]);
+    }
+    for (const sel of settings.customCosmeticRules?.[candidate] ?? []) {
+      const parsed = parseProceduralSelector(sel);
+      if (!parsed) continue;
+      if (parsed.ops.length === 1 && parsed.ops[0].type === 'style') continue;
+      rules.push(parsed);
     }
   }
 

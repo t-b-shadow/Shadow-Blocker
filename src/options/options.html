@@ -299,6 +299,26 @@
                   <span class="slider"></span>
                 </label>
               </div>
+              <div class="toggle-row">
+                <div>
+                  <div class="toggle-title">Strip 3p ETag Tracking Headers</div>
+                  <div class="toggle-desc">Removes <code>ETag</code> &amp; <code>If-None-Match</code> on cross-origin third-party requests</div>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" data-feature="stripEtagHeaders" />
+                  <span class="slider"></span>
+                </label>
+              </div>
+              <div class="toggle-row">
+                <div>
+                  <div class="toggle-title">WebRTC IP Leak Guard</div>
+                  <div class="toggle-desc">Enforces Chrome WebRTC policy <code>disable_non_proxied_udp</code></div>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" data-feature="blockWebRtcLeak" />
+                  <span class="slider"></span>
+                </label>
+              </div>
             </div>
           </div>
         </div>
@@ -328,6 +348,29 @@
             <span id="meta-generated-at" class="badge-muted">—</span>
           </div>
           <div id="builtin-lists-grid" class="builtin-grid"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2>Live Quick Fixes Sync (YouTube &amp; Breaking Sites)</h2>
+              <p class="muted">Fetches fresh <code>uAssets quick-fixes.txt</code> rules dynamically without rebuilding <code>dist/</code>.</p>
+            </div>
+            <div class="head-actions">
+              <span id="quick-fixes-status" class="badge-muted">Not synced yet</span>
+              <button id="sync-quick-fixes-btn" class="btn btn-primary" type="button">Sync Quick Fixes Now</button>
+            </div>
+          </div>
+          <div class="toggle-row">
+            <div>
+              <div class="toggle-title">Auto-Sync Live Quick Fixes Every 24h</div>
+              <div class="toggle-desc">Updates YouTube timers, JSON prune keys, procedural rules, and hotfixes in background</div>
+            </div>
+            <label class="switch">
+              <input type="checkbox" data-feature="autoSyncQuickFixes" />
+              <span class="slider"></span>
+            </label>
+          </div>
         </div>
 
         <div class="card">
@@ -400,11 +443,11 @@
             <div class="card-head">
               <div>
                 <h2>Custom Network Rules</h2>
-                <p class="muted">Supports <code>||domain^</code>, <code>@@||allow^</code>, <code>$script,3p,domain=...</code>, <code>$removeparam=</code>, <code>$csp=</code>, and <code>$document</code>.</p>
+                <p class="muted">Supports <code>||domain^</code>, <code>@@||allow^</code>, <code>/regex/</code>, <code>$script,3p,domain=...</code>, <code>$removeparam=</code>, <code>$csp=</code>, <code>$document</code>, and <code>$badfilter</code>.</p>
               </div>
               <span id="network-validation-pill" class="badge-muted">0 valid rules</span>
             </div>
-            <textarea id="custom-network-text" rows="10" placeholder="||doubleclick.net^&#10;||tracker.example^$script,third-party,domain=news.example&#10;*://shop.example/*$removeparam=fbclid&#10;||untrusted.example^$csp=script-src 'self'&#10;@@||safe-partner.example^$document"></textarea>
+            <textarea id="custom-network-text" rows="10" placeholder="||doubleclick.net^&#10;||tracker.example^$script,third-party,domain=news.example&#10;/ad[_-]?banner\d+\.js$/$script,3p&#10;||noisy-rule.example^$badfilter&#10;*://shop.example/*$removeparam=fbclid&#10;||untrusted.example^$csp=script-src 'self'"></textarea>
             <div class="row-between">
               <span class="muted-xs">Lines starting with <code>!</code> or <code>#</code> are treated as comments.</span>
               <button id="save-network-btn" class="btn btn-primary">Save Network Rules</button>
@@ -416,14 +459,14 @@
           <div class="card-head">
             <div>
               <h2>Custom Cosmetic Rules</h2>
-              <p class="muted">CSS selectors applied per domain (added manually here or via Element Picker).</p>
+              <p class="muted">CSS selectors, <code>:style(...)</code>, <code>:remove-attr(...)</code>, and procedural rules per domain.</p>
             </div>
             <input id="cosmetic-search" type="search" class="search-input compact" placeholder="Filter by domain or selector..." />
           </div>
 
           <div class="sub-form">
             <input id="cosmetic-domain-input" type="text" placeholder="Domain (e.g. example.com)" />
-            <input id="cosmetic-selector-input" type="text" placeholder="CSS selector (e.g. .promo-banner, #ad-modal)" />
+            <input id="cosmetic-selector-input" type="text" placeholder=".promo-banner, body:style(overflow:auto!important), body:remove-attr(data-lock)" />
             <button id="cosmetic-add-btn" class="btn btn-primary">Add Cosmetic Rule</button>
           </div>
 
@@ -434,10 +477,29 @@
           <div class="card-head">
             <div>
               <h2>Per-Site Mode Overrides</h2>
-              <p class="muted">Granular shields toggled per domain from the popup (No Cosmetic, Allow Popups, 3p Scripts/Frames, Fonts).</p>
+              <p class="muted">Granular shields toggled per domain from the popup (No Cosmetic, Allow Popups, 3p Scripts/Frames, Fonts, No JS).</p>
             </div>
           </div>
           <div id="site-policies-list" class="cosmetic-list"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2>3rd-Party Host Matrix Rules</h2>
+              <p class="muted">uBO-style per-site third-party host overrides (<code>site domain &rarr; 3p host</code> Block / Allow).</p>
+            </div>
+          </div>
+          <div class="matrix-add-form">
+            <input id="matrix-site-input" type="text" placeholder="Site host (e.g. news.example)" />
+            <input id="matrix-target-input" type="text" placeholder="3p host (e.g. cdn.tracker.net)" />
+            <select id="matrix-mode-select">
+              <option value="block">Block</option>
+              <option value="allow">Allow</option>
+            </select>
+            <button id="matrix-add-btn" class="btn btn-primary" type="button">Save Matrix Rule</button>
+          </div>
+          <div id="host-matrix-rules-list" class="cosmetic-list"></div>
         </div>
       </section>
 

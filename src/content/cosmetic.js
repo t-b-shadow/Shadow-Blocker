@@ -4,6 +4,7 @@
   }
 
   const STYLE_ID = 'shadow-blocker-cosmetic-domain';
+  const STYLE_RULES_ID = 'shadow-blocker-cosmetic-styles';
   const CUSTOM_STYLE_ID = 'shadow-blocker-cosmetic-custom';
   const DISTRACTION_STYLE_ID = 'shadow-blocker-distractions';
   const FLOATING_VIDEO_STYLE_ID = 'shadow-blocker-floating-videos';
@@ -121,6 +122,14 @@
 
       if (Array.isArray(response.selectors) && response.selectors.length > 0) {
         attachStyle(STYLE_ID, buildHideCss(response.selectors));
+      }
+
+      if (Array.isArray(response.styleRules) && response.styleRules.length > 0) {
+        const cssText = response.styleRules
+          .filter((r) => r?.selector && r?.cssText)
+          .map((r) => `${r.selector}{${r.cssText}}`)
+          .join('\n');
+        attachStyle(STYLE_RULES_ID, cssText);
       }
 
       if (response.distractionControl) {

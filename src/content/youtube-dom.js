@@ -277,6 +277,7 @@
           detail: {
             enabled: Boolean(response.active && response.youtubeShield),
             autoSkip: autoSkipEnabled,
+            ytHints: response.ytHints ?? null,
           },
         }),
       );

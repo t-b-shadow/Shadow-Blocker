@@ -59,11 +59,14 @@ export function parseFilterModifiers(
   const removeParams = [];
   let cspValue = null;
   let isDocumentAllow = false;
+  let isBadfilter = false;
 
   for (const part of parts) {
     const lower = part.toLowerCase();
 
-    if (lower === 'third-party' || lower === '3p') {
+    if (lower === 'badfilter') {
+      isBadfilter = true;
+    } else if (lower === 'third-party' || lower === '3p') {
       condition.domainType = 'thirdParty';
     } else if (lower === '~third-party' || lower === '1p' || lower === 'first-party') {
       condition.domainType = 'firstParty';
@@ -111,6 +114,17 @@ export function parseFilterModifiers(
   }
 
   if (cspValue && removeParams.length > 0) return null;
+
+  if (isBadfilter) {
+    if (resourceTypes.length > 0) {
+      condition.resourceTypes = [...new Set(resourceTypes)];
+    }
+    return {
+      condition,
+      action: { type: isAllow ? 'allow' : 'block' },
+      isBadfilter: true,
+    };
+  }
 
   if (isDocumentAllow) {
     condition.resourceTypes = ['main_frame', 'sub_frame'];

@@ -4,6 +4,7 @@
 
   let ytEnabled = true;
   let ytAutoSkip = true;
+  let nanoTimerHint = { minDelayMs: 15000, maxDelayMs: 20000, factor: 0.001 };
 
   const AD_PLAYER_KEYS = [
     'adPlacements',
@@ -379,8 +380,8 @@
       if (
         ytEnabled &&
         typeof nextDelay === 'number' &&
-        nextDelay >= 15000 &&
-        nextDelay <= 20000
+        nextDelay >= nanoTimerHint.minDelayMs &&
+        nextDelay <= nanoTimerHint.maxDelayMs
       ) {
         let src = '';
         try {
@@ -391,7 +392,7 @@
           src = '';
         }
         if (/\[native code\]|adBlock|abnormality|adBreak|adSlot|skip/i.test(src)) {
-          nextDelay = Math.max(1, Math.round(nextDelay * 0.001));
+          nextDelay = Math.max(1, Math.round(nextDelay * nanoTimerHint.factor));
         }
       }
       return nativeSetTimeout.call(this, callback, nextDelay, ...rest);
@@ -486,6 +487,23 @@
       }
       if (event?.detail && typeof event.detail.autoSkip === 'boolean') {
         ytAutoSkip = event.detail.autoSkip;
+      }
+      const hints = event?.detail?.ytHints;
+      if (hints && typeof hints === 'object') {
+        if (Array.isArray(hints.extraPruneKeys)) {
+          for (const key of hints.extraPruneKeys) {
+            if (typeof key === 'string' && !AD_PLAYER_KEYS.includes(key)) {
+              AD_PLAYER_KEYS.push(key);
+            }
+          }
+        }
+        if (hints.nanoTimerHint && typeof hints.nanoTimerHint === 'object') {
+          nanoTimerHint = {
+            minDelayMs: Number(hints.nanoTimerHint.minDelayMs) || 15000,
+            maxDelayMs: Number(hints.nanoTimerHint.maxDelayMs) || 20000,
+            factor: Number(hints.nanoTimerHint.factor) || 0.001,
+          };
+        }
       }
     });
   }

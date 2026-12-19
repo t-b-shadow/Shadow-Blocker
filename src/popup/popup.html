@@ -47,6 +47,7 @@
         <button type="button" class="policy-pill" data-policy="block3pScripts" aria-pressed="false" title="Block third-party scripts on this site" disabled>Block 3p Scripts</button>
         <button type="button" class="policy-pill" data-policy="block3pFrames" aria-pressed="false" title="Block third-party frames on this site" disabled>Block 3p Frames</button>
         <button type="button" class="policy-pill" data-policy="blockRemoteFonts" aria-pressed="false" title="Block remote web fonts on this site" disabled>Block Fonts</button>
+        <button type="button" class="policy-pill" data-policy="blockJavascript" aria-pressed="false" title="Disable JavaScript on this site via Chrome contentSettings" disabled>No JS</button>
       </div>
     </section>
 
@@ -115,6 +116,16 @@
         </label>
       </div>
     </section>
+
+    <details class="host-matrix-card" id="host-matrix-details">
+      <summary>
+        <span>3rd-Party Host Matrix</span>
+        <span id="matrix-count" class="pill-count">0</span>
+      </summary>
+      <div id="host-matrix-list" class="host-matrix-list">
+        <p class="empty-note">No third-party hosts observed on this tab yet.</p>
+      </div>
+    </details>
 
     <details class="dev-log" id="dev-log-details">
       <summary>

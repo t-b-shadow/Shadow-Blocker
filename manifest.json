@@ -17,7 +17,9 @@
     "activeTab",
     "scripting",
     "alarms",
-    "contextMenus"
+    "contextMenus",
+    "contentSettings",
+    "privacy"
   ],
   "host_permissions": [
     "<all_urls>"
@@ -38,6 +40,26 @@
   },
   "options_page": "src/options/options.html",
   "devtools_page": "src/devtools/devtools.html",
+  "commands": {
+    "launch-zapper": {
+      "suggested_key": {
+        "default": "Alt+Z"
+      },
+      "description": "Launch 1-click Element Zapper on current page"
+    },
+    "launch-picker": {
+      "suggested_key": {
+        "default": "Alt+X"
+      },
+      "description": "Launch permanent Element Picker on current page"
+    },
+    "toggle-site-pause": {
+      "suggested_key": {
+        "default": "Alt+Shift+P"
+      },
+      "description": "Pause or resume blocking on current site"
+    }
+  },
   "content_scripts": [
     {
       "matches": [

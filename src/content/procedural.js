@@ -66,6 +66,8 @@
   function resolveTarget(el, ops) {
     let target = el;
     let shouldRemove = false;
+    let styleCss = null;
+    const removeAttrMatchers = [];
 
     for (const op of ops) {
       if (op.type === 'upward') {
@@ -78,10 +80,15 @@
         }
       } else if (op.type === 'remove') {
         shouldRemove = true;
+      } else if (op.type === 'style' && op.cssText) {
+        styleCss = styleCss ? `${styleCss};${op.cssText}` : op.cssText;
+      } else if (op.type === 'remove-attr' && op.matcher) {
+        const attrFn = compileMatcher(op.matcher);
+        if (attrFn) removeAttrMatchers.push(op.matcher.isRegex ? attrFn : (name) => name === op.matcher.text);
       }
     }
 
-    return { target, shouldRemove };
+    return { target, shouldRemove, styleCss, removeAttrMatchers };
   }
 
   function runProceduralSweep() {
@@ -101,12 +108,32 @@
         if (el.dataset.shadowProcDone === '1') continue;
         if (!matchesElement(el, rule.ops)) continue;
 
-        const { target, shouldRemove } = resolveTarget(el, rule.ops);
+        const { target, shouldRemove, styleCss, removeAttrMatchers } = resolveTarget(el, rule.ops);
         if (!target || target === document.body || target === document.documentElement) continue;
 
         el.dataset.shadowProcDone = '1';
         if (shouldRemove) {
           target.remove();
+        } else if (removeAttrMatchers.length > 0 || styleCss) {
+          if (removeAttrMatchers.length > 0 && target.getAttributeNames) {
+            for (const attr of target.getAttributeNames()) {
+              if (removeAttrMatchers.some((fn) => fn(attr))) {
+                target.removeAttribute(attr);
+              }
+            }
+          }
+          if (styleCss) {
+            const parts = styleCss.split(';').map((s) => s.trim()).filter(Boolean);
+            for (const decl of parts) {
+              const colonIdx = decl.indexOf(':');
+              if (colonIdx <= 0) continue;
+              const prop = decl.slice(0, colonIdx).trim();
+              let val = decl.slice(colonIdx + 1).trim();
+              const isImp = /\s*!important$/i.test(val);
+              if (isImp) val = val.replace(/\s*!important$/i, '').trim();
+              target.style.setProperty(prop, val, isImp ? 'important' : '');
+            }
+          }
         } else {
           target.style.setProperty('display', 'none', 'important');
           target.style.setProperty('visibility', 'hidden', 'important');

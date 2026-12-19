@@ -14,30 +14,31 @@ Shadow Blocker runs natively on Chrome's `declarativeNetRequest` engine with pre
 │                                                                            │
 │  1. Network Layer (C++ declarativeNetRequest)                              │
 │     • Priority 10,000,000 : Dynamic allowlists & session security bypass   │
+│     • Priority 4.5–4.6M   : 3rd-party Host Matrix overrides (site -> 3p)   │
 │     • Priority  4,000,000 : Per-site strict modes (3p script/frame/fonts)  │
-│     • Priority  3,000,000 : Dynamic user custom block rules                │
+│     • Priority  3,000,000 : Dynamic custom rules ($badfilter, /regex/, $csp)│
 │     • Priority  2,000,000 : Curated local SDK & YouTube stealth redirects  │
 │     • Priority  1,500,000 : URL tracking-parameter queryTransform stripper │
-│     • Priority  1,400,000 : DNR modifyHeaders tracking & Referer hardening │
-│     • Priority    500,000 : Security main_frame warning interstitials      │
-│     • Priority    500,000 : Dynamic custom filter list subscriptions       │
-│     • Priority  1–1.001M  : Static compiled lists (ads/privacy/cookie/sec) │
+│     • Priority  1,400,000 : DNR modifyHeaders tracking, Referer & 3p ETag  │
+│     • Priority    600,000 : Live uAssets quick-fixes network hotfixes      │
+│     • Priority    500,000 : Security main_frame warning & subscriptions    │
+│     • Priority  1–1.001M  : Static compiled lists (full ~191k or --compact)│
 │                                                                            │
-│  2. Page Injection Layer (document_start / document_end)                   │
+│  2. Page & Browser Policy Layer (document_start / contentSettings / privacy)│
 │     • chrome.scripting    : cosmetic-ads.css, annoyances, scriptlets-bundle│
-│     • cosmetic.js         : Domain selectors, #@# exclusions, scroll fix   │
+│     • cosmetic.js         : Domain selectors, #@# exclusions, :style() CSS │
 │     • link-unwrapper.js   : Strips <a ping> & bounce-redirect click URLs   │
-│     • procedural.js       : :has-text / :upward / :remove / :matches-css   │
+│     • procedural.js       : :has-text / :upward / :remove / :remove-attr() │
 │     • popup-guard.js      : Unsolicited window.open() & popunder shield    │
 │     • distraction-guard.js: Auto-denies notification nags & promo overlays │
-│     • youtube-main.js     : MAIN-world stealth proxy & JSON ad pruning     │
-│     • youtube-dom.js      : Sponsored badge hide, skip/seek, enforcement   │
+│     • youtube-main.js     : MAIN-world stealth proxy, 17s boost & SSAP fix │
+│     • youtube-dom.js      : Sponsored badge hide, buffered skip/seek guard │
 │                                                                            │
-│  3. Control, Picker, Zapper & Telemetry Layer                              │
-│     • service-worker.js   : Settings sync, alarms, contextMenus, DevTools  │
+│  3. Control, Host Matrix, Picker & DevTools Layer                          │
+│     • service-worker.js   : Settings sync, commands, alarms, WebRTC/JS APIs│
 │     • zapper.js / picker.js: 1-click Element Zapper & permanent Picker     │
 │     • devtools/panel.html : Chrome DevTools F12 live tracker & cosmetic audit│
-│     • popup / options     : Site modes, sync, regional lists, DevTools link  │
+│     • popup / options     : 3p Host Matrix, site modes, sync, 5-tab panel  │
 └────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -47,32 +48,29 @@ Shadow Blocker runs natively on Chrome's `declarativeNetRequest` engine with pre
 
 ### 1. Filter Compilation & Validation (`build/fetch-lists.mjs`, `build/compile-rules.mjs`)
 - **Upstream List Fetching (`fetch-lists.mjs`):** Downloads raw filter lists into `.cache/lists/` with timeout guards and `--offline` cached fallback.
-- **DNR Compilation (`compile-rules.mjs`):** Uses `@adguard/dnr-converter` (`FilterConverter`) with `resourcesPath: '/resources'` to translate *EasyList*, *Peter Lowe*, *EasyPrivacy*, *uAssets Quick Fixes*, *EasyList Cookie*, *Fanboy Notifications*, *URLHaus Malware*, *Phishing Filter*, and *NoCoin* into Chrome MV3 JSON rulesets (`ads`: `1+`, `privacy`: `100,001+`, `annoyances`: `200,001+`, `redirects`: `300,001+`, `security`: `400,001+`) within Chrome's `1,000` regex-rule cap.
+- **DNR Compilation (`compile-rules.mjs`):** Uses `@adguard/dnr-converter` (`FilterConverter`) with `resourcesPath: '/resources'` to translate *EasyList*, *Peter Lowe*, *EasyPrivacy*, *uAssets Quick Fixes*, *EasyList Cookie*, *Fanboy Notifications*, *URLHaus Malware*, *Phishing Filter*, and *NoCoin* into Chrome MV3 JSON rulesets (`ads`: `1+`, `privacy`: `100,001+`, `annoyances`: `200,001+`, `redirects`: `300,001+`, `security`: `400,001+`) within Chrome's `1,000` regex-rule cap. Supports `--compact` (`npm run build-compact`) to cap static rules under Chrome's `30,000` guaranteed floor for multi-blocker profiles.
 - **Cosmetic, Procedural & Scriptlet Compilation (`extractCosmeticRules`, `extractProceduralRules`, `extractAndBundleScriptlets`):**
   - Parses standard CSS rules (`>`, `:has(...)`) with `@adguard/agtree` (`CosmeticRuleParser`), splitting `#@#` domain-contested generic rules into `conditionalGeneric`.
-  - Parses `#?#` and procedural cosmetic rules (`:has-text()`, `:-abp-contains()`, `:has(...:has-text(...))`, `:upward()`, `:matches-css()`, `:remove()`) plus curated social/shopping Sponsored rules (`x.com`, `linkedin.com`, `reddit.com`, `facebook.com`, `amazon.com`) into `rulesets/procedural-rules.json`.
+  - Uses shared [procedural-parser.js](file:///mnt/Mehedi/mehedi/shadow_blocker/src/background/procedural-parser.js) to parse `#?#` and extended cosmetic rules (`:has-text()`, `:-abp-contains()`, `:has(...:has-text(...))`, `:upward()`, `:matches-css()`, `:style()`, `:remove-attr()`, `:remove()`) plus curated social/shopping Sponsored rules (`x.com`, `linkedin.com`, `reddit.com`, `facebook.com`, `amazon.com`) into `rulesets/procedural-rules.json`.
   - Converts `##+js(...)` and `#%#//scriptlet(...)` anti-adblock rules via `@adguard/scriptlets` (`convertScriptletToAdg` + `scriptlets.getScriptletFunction`) into a zero-`eval` static bundle (`rulesets/scriptlets-bundle.js`) supporting `#@#+js(...)` exclusions, registered in `MAIN` world via `chrome.scripting.registerContentScripts` when `scriptletsEnabled` is active.
 - **Redirect Resource Sync (`syncRedirectResources`):** Copies required stub files from `@adguard/scriptlets/dist/redirect-files` into `resources/` and preserves custom local stubs (`youtube-ad-status.js`).
 
 ### 2. Dynamic Rules, Tracking Stripper, Subscriptions & Service Worker (`src/background/`)
-- **Settings, Sync & Telemetry Storage (`storage.js`, `sync-store.js`, `lifetime-store.js`):** Normalizes URLs/domains (`normalizeDomain`), walks subdomains up to the apex (`getDomainHierarchy`, `isDomainInList`), merges hierarchical per-site policies (`getSitePolicy`), validates `enabledGlobal`, `enabledRulesets`, `features` (including `blockFloatingVideos` and `autoSyncChrome`), `allowlistedDomains`, `sitePolicies`, `customNetworkRules`, `customCosmeticRules`, `shadowBlockerSubscriptions`, and `shadowBlockerStats`. UI pages mirror lifetime statistics into `window.localStorage` (`shadowBlockerLifetimeStats`), while optional **Chrome Account Sync** chunks portable settings & subscription URLs across signed-in browsers safely within Chrome's `8,192`-byte item limit.
-- **Shared Filter Modifier Parser & Regional Lists (`filter-utils.js`, `custom-list-compiler.js`, `regional-lists.js`):** Powers both runtime Adblock/hosts subscription compilation (`compileCustomFilterList`) and user-entered custom network rules (`parseCustomNetworkRule`) with full ABP modifiers (`$script`, `$3p`/`$1p`, `$domain=`, `$document`, `$removeparam=`, `$csp=`, `$match-case`). Also includes curated regional filter list presets (*Germany*, *France*, *Spain*, *RuAdList*, *Italy*, *Dutch*, *China*) with automatic browser locale recommendation (`recommendRegionalPreset`).
-- **DNR Precedence, Session Pause, Header Hardening & Tracking Stripper (`dynamic-rules.js`):**
-  - `buildDynamicRules` registers a `redirect.transform.queryTransform.removeParams` rule (ID `1`, priority `1,500,000`) stripping `utm_*`, `fbclid`, `gclid`, `dclid`, `gbraid`, `wbraid`, `msclkid`, `mc_cid`, `mc_eid`, `igshid`, `yclid`, `_hsenc`, `_hsmi`, `mkt_tok` on `main_frame` navigations (skipping allowlisted domains).
-  - Registers `modifyHeaders` rules (priority `1,400,000`): ID `2` removes `x-client-data` and `attribution-reporting-eligible` request headers plus `attribution-reporting-register-source` / `attribution-reporting-register-trigger` response headers; opt-in ID `3` strips outgoing cross-origin third-party `referer` headers (`stripThirdPartyReferer`).
-  - Assigns priority `10,000,000` (`allowAllRequests` + `allow`) for permanent and **session-only ("Pause Once")** allowlisted domains, `4,000,000` for per-site strict blocks (`block3pScripts`, `block3pFrames`, `blockRemoteFonts`, IDs `9000–9989`), `3,000,000` for custom user rules, and `500,000` for active subscriptions (bounded cleanly under Chrome's `30,000` dynamic rule limit).
-  - `syncCosmeticContentScripts` dynamically registers `cosmetic-ads.css`, `cosmetic-annoyances.css`, and `scriptlets-bundle.js` at `document_start` with `excludeMatches` for permanent/session allowlisted and `noCosmetic` sites, excluding `*://*.youtube.com/*` / `*://youtube.com/*` so YouTube's `.adsbox` DOM bait checks do not trigger.
-- **Host Cosmetic Resolver (`cosmetic-resolver.js`):** Merges domain-specific selectors across the domain hierarchy, honors per-site `noCosmetic` and `noPopups` overrides, evaluates `conditionalGeneric` exclusions and active subscription cosmetic rules, strips `#@#` exceptions, applies custom cosmetic rules on top, and passes active feature flags (`youtubeShield`, `youtubeAutoSkip`, `unlockCookieScroll`, `unwrapBounceLinks`, `blockFloatingVideos`) to content scripts.
-- **Telemetry, Context Menus, DevTools RPC & Auto-Updates (`service-worker.js`):**
-  - Controls native per-tab blocked counts via `setExtensionActionOptions({ displayActionCountAsBadgeText })` and registers right-click Chrome `contextMenus` (**Block Element**, **Zap Element**, **Pause Once (This Session)**, **Pause / Resume on This Site**).
-  - Records matched rules per tab via `onRuleMatchedDebug` into a 120-entry per-tab ring buffer and persists throttled lifetime stats (`totalBlocked`, `byRuleset`, `topDomains`).
-  - Schedules a 24-hour Chrome alarm (`shadow-update-subscriptions`) via `chrome.alarms` when `autoUpdateSubscriptions` is enabled, automatically refreshing active external lists and recording `lastAutoUpdateAt`.
-  - Exposes DevTools Inspector audit (`GET_TAB_INSPECTOR_DATA`), session pause (`TOGGLE_SESSION_ALLOWLIST`), Chrome Sync (`SYNC_PUSH_CHROME`, `SYNC_PULL_CHROME`), per-site policy RPCs (`TOGGLE_SITE_POLICY`, `CLEAR_SITE_POLICY`), subscription management, backup/reset, and `testMatchOutcome()` RPCs.
+- **Settings, Sync & Telemetry Storage (`storage.js`, `sync-store.js`, `lifetime-store.js`):** Normalizes URLs/domains (`normalizeDomain`), walks subdomains up to the apex (`getDomainHierarchy`, `isDomainInList`), merges hierarchical per-site policies (`getSitePolicy` including `blockJavascript`), validates `enabledGlobal`, `enabledRulesets`, `features` (including `stripEtagHeaders`, `blockWebRtcLeak`, `autoSyncQuickFixes`, `blockFloatingVideos`, `autoSyncChrome`), `allowlistedDomains`, `sitePolicies`, `hostMatrix`, `customNetworkRules`, `customCosmeticRules`, `shadowBlockerSubscriptions`, and `shadowBlockerStats`.
+- **Shared Filter Modifier Parser, Live Quick Fixes & Regional Lists (`filter-utils.js`, `procedural-parser.js`, `quick-fixes.js`, `custom-list-compiler.js`, `regional-lists.js`):** Powers both runtime Adblock/hosts subscription compilation (`compileCustomFilterList`) and user-entered custom network rules (`parseCustomNetworkRule`) with `/regex/` filters and full ABP modifiers (`$script`, `$3p`/`$1p`, `$domain=`, `$document`, `$removeparam=`, `$csp=`, `$badfilter`, `$match-case`). `quick-fixes.js` refreshes `uAssets quick-fixes.txt` live without rebuilding `dist/`, feeding network hotfixes (`19000+`), procedural rules, and safe YouTube timer/JSON prune hints.
+- **DNR Precedence, Host Matrix, Header Hardening & Tracking Stripper (`dynamic-rules.js`):**
+  - `buildDynamicRules` registers a `redirect.transform.queryTransform.removeParams` rule (ID `1`, priority `1,500,000`) stripping `utm_*`, `fbclid`, `gclid`, `dclid`, `gbraid`, `wbraid`, `msclkid`, `mc_cid`, `mc_eid`, `igshid`, `yclid`, `_hsenc`, `_hsmi`, `mkt_tok` on `main_frame` navigations.
+  - Registers `modifyHeaders` rules (priority `1,400,000`): ID `2` (`HEADER_TRACKING`), opt-in ID `3` (`stripThirdPartyReferer`), and opt-in ID `4` (`stripEtagHeaders`, stripping `ETag` & `If-None-Match` on third-party subrequests).
+  - Assigns priority `10,000,000` (`allowAllRequests` + `allow`) for permanent and **session-only ("Pause Once")** allowlisted domains, `4,600,000` / `4,500,000` for **3rd-Party Host Matrix** rules (`hostMatrix`), `4,000,000` for per-site strict blocks (`block3pScripts`, `block3pFrames`, `blockRemoteFonts`), `3,000,000` for custom user rules (filtering out any rules cancelled by `$badfilter`), `600,000` for live quick fixes, and `500,000` for active subscriptions (disjoint IDs staying below Chrome's `30,000` dynamic rule cap).
+  - `syncCosmeticContentScripts` dynamically registers `cosmetic-ads.css`, `cosmetic-annoyances.css`, and `scriptlets-bundle.js` at `document_start` with `excludeMatches` for permanent/session allowlisted and `noCosmetic` sites, excluding `*://*.youtube.com/*` / `*://youtube.com/*`.
+- **Host Cosmetic Resolver (`cosmetic-resolver.js`):** Merges domain-specific selectors, custom `:style()` CSS rules (`styleRules`), custom/live quick-fix procedural rules (`:style`, `:remove-attr`, `:has-text`, etc.), `#@#` exceptions, per-site `noCosmetic`/`noPopups` flags, and YouTube quick-fix hints (`ytHints`).
+- **Telemetry, Context Menus, Commands, ContentSettings, Privacy & DevTools RPC (`service-worker.js`):**
+  - Controls icon badge counts, Chrome `contextMenus`, keyboard `commands` (`Alt+Z` Zapper, `Alt+X` Picker, `Alt+Shift+P` site pause), per-site JavaScript blocking via `chrome.contentSettings.javascript` (`blockJavascript`), WebRTC leak protection via `chrome.privacy.network.webRTCIPHandlingPolicy`, 24h `chrome.alarms` updates (`refreshEnabledSubscriptions` + `refreshQuickFixesNow`), Host Matrix RPCs (`SET_HOST_MATRIX_RULE`), DevTools audit (`GET_TAB_INSPECTOR_DATA`), and Chrome Sync (`SYNC_PUSH_CHROME`, `SYNC_PULL_CHROME`).
 
 ### 3. Cosmetic Injection, Procedural Filter, Security & Shield Guards (`src/content/`, `src/blocked/`)
-- **Cosmetic Injector (`cosmetic.js`):** Queries `GET_COSMETIC_RULES` at `document_start`, mounts `<style>` rules, handles `APPLY_COSMETIC_SELECTOR`, forwards page-level client block telemetry, dispatches `__shadowBlockerPageConfig` (`active`, `unwrapBounceLinks`, etc.) to shields, injects distraction-control & floating-video CSS (`distractionControl`, `blockFloatingVideos`), and runs conservative scroll-lock recovery (`unlockCookieScroll`).
-- **Bounce-Link & Click-Tracker Unwrapper (`link-unwrapper.js`):** Intercepts `pointerdown`, `click`, and `auxclick` at `document_start` to remove `<a ping>` and `data-saferedirecturl` attributes and unwrap click-tracking redirect wrappers on Google (`/url`), Facebook (`l.facebook.com/l.php`), Instagram (`l.instagram.com`), Reddit (`out.reddit.com`), YouTube (`/redirect`), Outlook SafeLinks, and Steam (`linkfilter`).
-- **Procedural Cosmetic Engine (`procedural.js`):** Evaluates domain-matched `:has-text`, `:has`, `:matches-css`, `:upward`, and `:remove` rules at `document_end` with a throttled `MutationObserver` (zero overhead on domains with no procedural rules).
+- **Cosmetic Injector (`cosmetic.js`):** Queries `GET_COSMETIC_RULES` at `document_start`, mounts `<style>` hide rules and `:style()` declarations (`styleRules`), handles `APPLY_COSMETIC_SELECTOR`, dispatches `__shadowBlockerPageConfig`, injects distraction-control & floating-video CSS, and runs conservative scroll-lock recovery.
+- **Bounce-Link & Click-Tracker Unwrapper (`link-unwrapper.js`):** Intercepts `pointerdown`, `click`, and `auxclick` at `document_start` to remove `<a ping>` and `data-saferedirecturl` attributes and unwrap click-tracking redirect wrappers on Google, Facebook, Instagram, Reddit, YouTube, Outlook SafeLinks, and Steam.
+- **Procedural Cosmetic Engine (`procedural.js`):** Evaluates `:has-text`, `:has`, `:matches-css`, `:upward`, `:remove`, inline `:style()`, and `:remove-attr()` rules with a throttled `MutationObserver`.
 - **Popup & Popunder Shield (`popup-guard.js`):** Runs in `MAIN` world at `document_start`, tracking trusted user gestures on real interactive links/buttons while blocking unsolicited `window.open()` popunders, full-screen click-hijack overlays, and popunder ad networks (returning a safe dummy window stub and logging hits).
 - **Notification & Distraction Shield (`distraction-guard.js`):** Auto-denies `Notification.requestPermission()` prompts when `blockNotifications` is enabled (preserving sites already granted or allowlisted).
 - **Malware/Phishing Interstitial (`src/blocked/blocked.html`, `blocked.js`):** Redirects dangerous `main_frame` navigations to a clear warning screen with **Go Back Safely**, temporary **Proceed Anyway (This Session)** via `chrome.declarativeNetRequest.updateSessionRules`, or permanent allowlisting.
@@ -149,12 +147,14 @@ shadow_blocker/
 │   │   ├── storage.js              # Settings, subscriptions & daily/lifetime stats
 │   │   ├── sync-store.js           # Chunked chrome.storage.sync backup helpers
 │   │   ├── regional-lists.js       # Regional language presets & locale matcher
-│   │   ├── filter-utils.js         # Shared ABP modifier parser ($script, $csp, $removeparam)
+│   │   ├── filter-utils.js         # Shared ABP modifier parser ($script, $csp, $badfilter)
+│   │   ├── procedural-parser.js    # Shared :has-text / :style() / :remove-attr() parser
+│   │   ├── quick-fixes.js          # Live uAssets quick-fixes network/YT parser
 │   │   ├── lifetime-store.js       # window.localStorage mirror for UI instant hydration
 │   │   ├── custom-list-compiler.js # Runtime Adblock/hosts parser for custom lists
-│   │   ├── dynamic-rules.js        # DNR rule syncing, tracking stripper & CSS scripts
-│   │   ├── cosmetic-resolver.js    # Per-host cosmetic + subscription selector resolver
-│   │   └── service-worker.js       # Lifecycle, contextMenus, alarms, session & DevTools RPC
+│   │   ├── dynamic-rules.js        # DNR syncing, Host Matrix, /regex/, $badfilter, ETag
+│   │   ├── cosmetic-resolver.js    # Per-host cosmetic, :style(), quick-fix & YT resolver
+│   │   └── service-worker.js       # Commands, contextMenus, alarms, WebRTC/JS & DevTools RPC
 │   ├── blocked/                    # Malware/phishing warning interstitial & bypass UI
 │   ├── content/
 │   │   ├── cosmetic.js             # Domain cosmetic injector, config bridge & scroll guard
@@ -213,8 +213,9 @@ npm run update-rules
 | `npm run fetch-lists` | Downloads latest filter lists defined in `build/sources.json` into `.cache/lists/` (supports `-- --offline`). |
 | `npm run build-rules` | Compiles cached lists into `rulesets/*.json`, cosmetic CSS/domain maps, and syncs `resources/`. |
 | `npm run build-dist` | Assembles a clean, ready-to-load unpacked extension directory at `dist/`. |
+| `npm run build-compact` | Compiles `< 30k` guaranteed-static rules (`--compact`) and builds `dist/`. |
 | `npm run update-rules` | Runs `fetch-lists`, `build-rules`, and `build-dist` in sequence. |
-| `npm test` | Runs all 10 unit & integration suites via Node's built-in test runner (`node --test`). |
+| `npm test` | Runs all 11 unit & integration suites via Node's built-in test runner (`node --test`). |
 
 ### What `tests/shadow-blocker.test.mjs` Verifies
 1. `manifest.json` and all static rulesets pass MV3 structural validation, regex/total quotas, stub file existence, and priority hierarchy checks.
@@ -226,7 +227,18 @@ npm run update-rules
 7. Batch 1 procedural rules (`:has-text`, `:upward`, `:remove`), security interstitial redirects, `popup-guard.js`, and `distraction-guard.js` operate cleanly in sandboxed environments.
 8. Batch 2 scriptlet bundling (`+js`) compiles domain/generic scriptlets, executes in `MAIN`-world VM context, and honors `#@#+js` exceptions.
 9. Batch 3 per-site policies (`getSitePolicy`, `noCosmetic`, `noPopups`, `block3pScripts`, `block3pFrames`, `blockRemoteFonts`), DNR `modifyHeaders` hardening, and `link-unwrapper.js` bounce-URL / `<a ping>` stripping behave cleanly.
-10. Batch 4 full ABP custom rule modifiers (`$script`, `$3p`, `$domain=`, `$removeparam=`, `$csp=`, `$document`), Chrome Sync UTF-8 chunking roundtrip, regional language presets (`recommendRegionalPreset`), floating video shield flag, and manifest checks pass cleanly.
+10. Batch 4 full ABP custom rule modifiers (`$script`, `$3p`, `$domain=`, `$removeparam=`, `$csp=`, `$document`), Chrome Sync UTF-8 chunking roundtrip, regional language presets (`recommendRegionalPreset`), floating video shield flag, HTML nesting balance, and manifest checks pass cleanly.
+11. Batch 5 permissions (`contentSettings`, `privacy`), `commands` hotkeys, WebRTC/ETag stealth, Host Matrix priority & rules, `/regex/` RE2 safety, `$badfilter` suppression, `:style()` & `:remove-attr()` execution in VM, `--compact` `<30k` trimmer, and `quick-fixes.js` parser pass cleanly.
+
+---
+
+## Keyboard Shortcuts (`chrome://extensions/shortcuts`)
+
+| Default Shortcut | Action |
+| :--- | :--- |
+| `Alt + Z` | Launch 1-Click Element Zapper |
+| `Alt + X` | Launch Permanent Element Picker |
+| `Alt + Shift + P` | Pause / Resume Blocking on Current Site |
 
 ---
 
@@ -238,6 +250,5 @@ npm run update-rules
 
 ## Future Improvements
 
-- **Strict / Compact Preset Mode:** Add a `--compact` build option capping default-enabled static rules under Chrome's `30,000` `GUARANTEED_MINIMUM_STATIC_RULES` ceiling for profiles running multiple content-blocking extensions simultaneously.
-- **Automated Browser E2E Verification:** Add Playwright/Puppeteer tests launching Chromium with `--load-extension=./dist` to verify live network blocking, YouTube playback, Element Picker persistence, and popup/settings toggles automatically.
+- **Automated Browser E2E Verification:** Add Playwright/Puppeteer tests launching Chromium with `--load-extension=./dist` to verify live network blocking, YouTube playback, Element Picker persistence, Host Matrix rules, and popup/settings toggles automatically.
 - **Cross-Browser Packaging & CWS Build Mode:** Add a production build flag (`--release`) to strip `declarativeNetRequestFeedback` and emit browser-specific manifest adjustments for Firefox MV3 / Edge.

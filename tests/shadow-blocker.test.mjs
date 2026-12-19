@@ -878,3 +878,189 @@ test('Batch 4: full ABP custom modifiers, Chrome sync chunking, regional presets
     }
   }
 });
+
+test('Batch 5: commands, JS/WebRTC/ETag stealth, hostMatrix, /regex/, $badfilter, :style(), :remove-attr(), --compact, quick-fixes', async () => {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const storage = await import('../src/background/storage.js');
+  const dynamicRules = await import('../src/background/dynamic-rules.js');
+  const cosmeticResolver = await import('../src/background/cosmetic-resolver.js');
+  const proceduralParser = await import('../src/background/procedural-parser.js');
+  const quickFixesMod = await import('../src/background/quick-fixes.js');
+  const compileMod = await import('../build/compile-rules.mjs');
+
+  const manifest = JSON.parse(fs.readFileSync(path.resolve('manifest.json'), 'utf8'));
+  assert.equal(manifest.permissions.includes('contentSettings'), true);
+  assert.equal(manifest.permissions.includes('privacy'), true);
+  assert.ok(manifest.commands['launch-zapper']);
+  assert.ok(manifest.commands['launch-picker']);
+  assert.ok(manifest.commands['toggle-site-pause']);
+
+  // 1. Storage sanitization for JS block, WebRTC, ETag, Quick Fixes, and 3p Host Matrix
+  const s5 = storage.sanitizeSettings({
+    sitePolicies: {
+      'Example.COM': { blockJavascript: true },
+    },
+    hostMatrix: {
+      'News.Example': {
+        'Tracker.Net': 'block',
+        'CDN.Safe': 'allow',
+        'Bad.Mode': 'unknown',
+      },
+    },
+    features: {
+      stripEtagHeaders: true,
+      blockWebRtcLeak: true,
+      autoSyncQuickFixes: true,
+    },
+    customNetworkRules: [
+      '/ad[_-]banner\\d+\\.js$/$script,3p',
+      '/(?!unsupported)lookahead/',
+      '||cancelled.example^$script',
+      '||cancelled.example^$badfilter',
+      '||kept.example^',
+    ],
+    customCosmeticRules: {
+      'example.com': [
+        '.static-ad',
+        'body:style(overflow: auto !important)',
+        'div[data-lock]:remove-attr(data-lock)',
+      ],
+    },
+  });
+
+  assert.equal(storage.getSitePolicy('example.com', s5.sitePolicies).blockJavascript, true);
+  assert.equal(s5.hostMatrix['news.example']['tracker.net'], 'block');
+  assert.equal(s5.hostMatrix['news.example']['cdn.safe'], 'allow');
+  assert.equal(s5.hostMatrix['news.example']['bad.mode'], undefined);
+  assert.equal(s5.features.stripEtagHeaders, true);
+  assert.equal(s5.features.blockWebRtcLeak, true);
+
+  // 2. /regex/ & $badfilter & HOST_MATRIX & HEADER_ETAG & QUICK_FIXES DNR building
+  assert.equal(dynamicRules.parseCustomNetworkRule('/(?!unsupported)lookahead/'), null);
+  const regexParsed = dynamicRules.parseCustomNetworkRule('/ad[_-]banner\\d+\\.js$/$script,3p');
+  assert.equal(regexParsed.condition.regexFilter, 'ad[_-]banner\\d+\\.js$');
+  assert.equal(regexParsed.condition.domainType, 'thirdParty');
+  assert.deepEqual(regexParsed.condition.resourceTypes, ['script']);
+
+  const parsedBadfilter = dynamicRules.parseCustomNetworkRule('||cancelled.example^$badfilter');
+  assert.equal(parsedBadfilter.isBadfilter, true);
+
+  const qf = quickFixesMod.parseQuickFixesText([
+    'www.youtube.com##+js(nano-stb, [native code], 17000, 0.001)',
+    'youtube.com##+js(json-prune, adPlacements customNewSlot)',
+    '||hotfix-tracker.example^$script,3p',
+    'www.youtube.com#?#div:has-text(Sponsored)',
+  ].join('\n'));
+
+  assert.equal(qf.networkRules.length, 1);
+  assert.equal(qf.proceduralDomains['www.youtube.com']?.length, 1);
+  assert.ok(qf.ytHints.extraPruneKeys.includes('customNewSlot'));
+  assert.equal(qf.ytHints.nanoTimerHint.maxDelayMs, 20000);
+
+  const built = dynamicRules.buildDynamicRules(s5, [], qf);
+  const etagRule = built.find((r) => r.id === storage.DYNAMIC_ID_BASE.HEADER_ETAG);
+  assert.ok(etagRule);
+  assert.equal(etagRule.action.type, 'modifyHeaders');
+  assert.equal(etagRule.condition.domainType, 'thirdParty');
+
+  const matrixBlock = built.find((r) => r.priority === storage.RULE_PRIORITY.HOST_MATRIX_BLOCK);
+  const matrixAllow = built.find((r) => r.priority === storage.RULE_PRIORITY.HOST_MATRIX_ALLOW);
+  assert.deepEqual(matrixBlock.condition.requestDomains, ['tracker.net']);
+  assert.deepEqual(matrixAllow.condition.requestDomains, ['cdn.safe']);
+
+  // cancelled.example must be suppressed by $badfilter, kept.example must remain
+  assert.equal(built.some((r) => r.condition?.requestDomains?.includes('cancelled.example')), false);
+  assert.equal(built.some((r) => r.condition?.requestDomains?.includes('kept.example')), true);
+  assert.equal(built.some((r) => r.condition?.regexFilter === 'ad[_-]banner\\d+\\.js$'), true);
+  assert.equal(
+    built.some((r) => r.id === storage.DYNAMIC_ID_BASE.QUICK_FIXES && r.condition?.requestDomains?.includes('hotfix-tracker.example')),
+    true,
+  );
+
+  // 3. :style() and :remove-attr() parsing, resolving, and VM execution
+  const styleRuleParsed = proceduralParser.parseProceduralSelector('body:style(overflow: auto !important)');
+  assert.equal(styleRuleParsed.baseSelector, 'body');
+  assert.equal(styleRuleParsed.ops[0].type, 'style');
+
+  const removeAttrParsed = proceduralParser.parseProceduralSelector('div[data-lock]:remove-attr(data-lock)');
+  assert.equal(removeAttrParsed.ops[0].type, 'remove-attr');
+
+  const cosRes = cosmeticResolver.resolveCosmeticSelectorsForHost('example.com', {}, s5, [], qf);
+  assert.deepEqual(cosRes.styleRules, [{ selector: 'body', cssText: 'overflow: auto !important' }]);
+  assert.ok(cosRes.selectors.includes('.static-ad'));
+  assert.equal(cosRes.ytHints.nanoTimerHint.factor, 0.001);
+
+  const procRes = cosmeticResolver.resolveProceduralRulesForHost('example.com', { generic: [], domains: {} }, s5, qf);
+  assert.equal(procRes.rules.length, 1);
+  assert.equal(procRes.rules[0].ops[0].type, 'remove-attr');
+
+  // Execute procedural.js with :remove-attr() & chained :has-text():style()
+  const procSource = fs.readFileSync(path.resolve('src/content/procedural.js'), 'utf8');
+  class FakeEl {
+    constructor(text, attrs = {}) {
+      this.textContent = text;
+      this._attrs = new Map(Object.entries(attrs));
+      this.dataset = {};
+      this.styleProps = new Map();
+      this.style = {
+        setProperty: (k, v, prio) => this.styleProps.set(k, { v, prio }),
+      };
+    }
+    getAttributeNames() {
+      return [...this._attrs.keys()];
+    }
+    removeAttribute(name) {
+      this._attrs.delete(name);
+    }
+  }
+  const lockedEl = new FakeEl('Promo', { 'data-lock': '1' });
+  const styledEl = new FakeEl('Sponsored Card');
+  const mockDoc = {
+    body: {},
+    documentElement: {},
+    querySelectorAll(sel) {
+      if (sel === 'div[data-lock]') return [lockedEl];
+      if (sel === '.card') return [styledEl];
+      return [];
+    },
+  };
+  const procWin = {
+    location: { protocol: 'https:', hostname: 'example.com' },
+    document: mockDoc,
+    HTMLElement: FakeEl,
+    MutationObserver: class { observe() {} },
+    setTimeout,
+    chrome: {
+      runtime: {
+        lastError: null,
+        sendMessage(_msg, cb) {
+          cb({
+            ok: true,
+            active: true,
+            rules: [
+              removeAttrParsed,
+              proceduralParser.parseProceduralSelector('.card:has-text(Sponsored):style(opacity: 0.25 !important)'),
+            ],
+          });
+        },
+      },
+    },
+  };
+  procWin.window = procWin;
+  vm.runInNewContext(procSource, procWin);
+  assert.equal(lockedEl._attrs.has('data-lock'), false);
+  assert.deepEqual(styledEl.styleProps.get('opacity'), { v: '0.25', prio: 'important' });
+
+  // 4. Compact 30k budget ceiling check
+  const compactSum = Object.values(compileMod.COMPACT_RULE_BUDGETS).reduce((a, b) => a + b, 0);
+  assert.ok(compactSum <= 29950);
+  const sampleRules = [
+    { id: 1, action: { type: 'block' } },
+    { id: 2, action: { type: 'allow' } },
+    { id: 3, action: { type: 'block' } },
+  ];
+  const trimmed = compileMod.trimRulesForCompactBudget(sampleRules, 2);
+  assert.equal(trimmed.length, 2);
+  assert.equal(trimmed[0].action.type, 'allow');
+});

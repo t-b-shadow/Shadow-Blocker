@@ -32,6 +32,12 @@ import {
   pullFromChromeSync,
   pushToChromeSync,
 } from './sync-store.js';
+import {
+  QUICK_FIXES_URL,
+  getQuickFixesState,
+  parseQuickFixesText,
+  saveQuickFixesState,
+} from './quick-fixes.js';
 
 const MAX_TAB_LOGS = 120;
 const MAX_GLOBAL_LOGS = 400;
@@ -173,7 +179,10 @@ const AUTO_UPDATE_KEY = 'shadowBlockerLastAutoUpdate';
 async function syncSubscriptionAlarm(settings) {
   if (!chrome.alarms) return;
   try {
-    const enabled = Boolean(settings.enabledGlobal && settings.features?.autoUpdateSubscriptions !== false);
+    const enabled = Boolean(
+      settings.enabledGlobal &&
+      (settings.features?.autoUpdateSubscriptions !== false || settings.features?.autoSyncQuickFixes !== false),
+    );
     if (enabled) {
       const existing = await chrome.alarms.get(SUBSCRIPTION_ALARM_NAME);
       if (!existing) {
@@ -184,6 +193,85 @@ async function syncSubscriptionAlarm(settings) {
     }
   } catch (err) {
     console.warn('Alarm setup warning:', err);
+  }
+}
+
+async function syncWebRtcPrivacyPolicy(settings) {
+  const api = chrome.privacy?.network?.webRTCIPHandlingPolicy;
+  if (!api) return;
+  const blockWebRtc = Boolean(settings.enabledGlobal && settings.features?.blockWebRtcLeak === true);
+  await new Promise((resolve) => {
+    try {
+      if (blockWebRtc) {
+        api.set({ value: 'disable_non_proxied_udp' }, () => {
+          void chrome.runtime.lastError;
+          resolve();
+        });
+      } else {
+        api.clear({}, () => {
+          void chrome.runtime.lastError;
+          resolve();
+        });
+      }
+    } catch {
+      resolve();
+    }
+  });
+}
+
+async function syncJsContentSettings(settings) {
+  const jsApi = chrome.contentSettings?.javascript;
+  if (!jsApi) return;
+  await new Promise((resolve) => {
+    try {
+      jsApi.clear({}, () => {
+        void chrome.runtime.lastError;
+        resolve();
+      });
+    } catch {
+      resolve();
+    }
+  });
+
+  if (!settings.enabledGlobal) return;
+  const blockedHosts = Object.entries(settings.sitePolicies ?? {})
+    .filter(([, pol]) => pol?.blockJavascript === true)
+    .map(([host]) => normalizeDomain(host))
+    .filter((host) => Boolean(host && !isDomainInList(host, settings.allowlistedDomains)));
+
+  for (const host of blockedHosts) {
+    const patterns = host.includes('.') ? [`*://${host}/*`, `*://*.${host}/*`] : [`*://${host}/*`];
+    for (const primaryPattern of patterns) {
+      await new Promise((resolve) => {
+        try {
+          jsApi.set({ primaryPattern, setting: 'block' }, () => {
+            void chrome.runtime.lastError;
+            resolve();
+          });
+        } catch {
+          resolve();
+        }
+      });
+    }
+  }
+}
+
+async function refreshQuickFixesNow() {
+  try {
+    const text = await fetchSubscriptionText(QUICK_FIXES_URL);
+    const parsed = parseQuickFixesText(text);
+    const saved = await saveQuickFixesState(parsed);
+    const [settings, subs] = await Promise.all([getSettings(), getSubscriptions()]);
+    await syncEverythingWithChrome(settings, subs);
+    return saved;
+  } catch (err) {
+    const prev = await getQuickFixesState();
+    const errored = {
+      ...(prev || {}),
+      error: err?.message ?? 'Quick-fixes sync failed',
+    };
+    await saveQuickFixesState(errored);
+    throw err;
   }
 }
 
@@ -260,10 +348,15 @@ async function syncSessionAllowlistRules(enabledDomains) {
 }
 
 async function syncEverythingWithChrome(settings, subscriptions = []) {
-  const sessionAllowlisted = await getSessionAllowlist();
+  const [sessionAllowlisted, quickFixes] = await Promise.all([
+    getSessionAllowlist(),
+    getQuickFixesState(),
+  ]);
   await Promise.all([
-    syncAllRulesWithChrome(settings, subscriptions, sessionAllowlisted),
+    syncAllRulesWithChrome(settings, subscriptions, sessionAllowlisted, quickFixes),
     syncSessionAllowlistRules(settings.enabledGlobal ? sessionAllowlisted : []),
+    syncWebRtcPrivacyPolicy(settings),
+    syncJsContentSettings(settings),
   ]);
 }
 
@@ -371,9 +464,14 @@ if (chrome.alarms?.onAlarm) {
     if (alarm.name !== SUBSCRIPTION_ALARM_NAME) return;
     getSettings()
       .then(async (settings) => {
-        if (!settings.enabledGlobal || settings.features?.autoUpdateSubscriptions === false) return;
-        await refreshEnabledSubscriptions();
-        await chrome.storage.local.set({ [AUTO_UPDATE_KEY]: new Date().toISOString() });
+        if (!settings.enabledGlobal) return;
+        if (settings.features?.autoUpdateSubscriptions !== false) {
+          await refreshEnabledSubscriptions();
+          await chrome.storage.local.set({ [AUTO_UPDATE_KEY]: new Date().toISOString() });
+        }
+        if (settings.features?.autoSyncQuickFixes !== false) {
+          await refreshQuickFixesNow().catch((err) => console.warn('Scheduled quick-fixes update failed:', err));
+        }
       })
       .catch((err) => console.warn('Scheduled subscription update failed:', err));
   });
@@ -554,6 +652,7 @@ async function buildOptionsPayload() {
     enabledRulesets,
     autoUpdateStored,
     syncMeta,
+    quickFixesState,
   ] = await Promise.all([
     getSettings(),
     getSubscriptions(),
@@ -564,6 +663,7 @@ async function buildOptionsPayload() {
     chrome.declarativeNetRequest.getEnabledRulesets(),
     chrome.storage.local.get(AUTO_UPDATE_KEY),
     getChromeSyncMeta(),
+    getQuickFixesState(),
   ]);
 
   return {
@@ -574,6 +674,15 @@ async function buildOptionsPayload() {
     recentLogs: globalRecentLogs.slice(0, 20),
     lastAutoUpdateAt: autoUpdateStored[AUTO_UPDATE_KEY] ?? null,
     syncMeta,
+    quickFixes: quickFixesState
+      ? {
+          lastSyncedAt: quickFixesState.lastSyncedAt ?? null,
+          networkCount: quickFixesState.networkCount ?? 0,
+          cosmeticCount: quickFixesState.cosmeticCount ?? 0,
+          proceduralCount: quickFixesState.proceduralCount ?? 0,
+          error: quickFixesState.error ?? null,
+        }
+      : null,
     quotas: {
       availableStaticRules,
       dynamicRulesCount: dynamicRules.length,
@@ -662,31 +771,35 @@ async function handleMessage(message, sender) {
   switch (message?.type) {
     case 'GET_COSMETIC_RULES': {
       const hostname = message.hostname || (sender.url ? new URL(sender.url).hostname : null);
-      const [settings, cosmeticIndex, subscriptions, sessionAllowlisted] = await Promise.all([
+      const [settings, cosmeticIndex, subscriptions, sessionAllowlisted, quickFixes] = await Promise.all([
         getSettings(),
         loadCosmeticIndex(),
         getSubscriptions(),
         getSessionAllowlist(),
+        getQuickFixesState(),
       ]);
       return resolveCosmeticSelectorsForHost(
         hostname,
         cosmeticIndex,
         mergeSessionIntoSettings(settings, sessionAllowlisted),
         subscriptions,
+        quickFixes,
       );
     }
 
     case 'GET_PROCEDURAL_RULES': {
       const hostname = message.hostname || (sender.url ? new URL(sender.url).hostname : null);
-      const [settings, proceduralIndex, sessionAllowlisted] = await Promise.all([
+      const [settings, proceduralIndex, sessionAllowlisted, quickFixes] = await Promise.all([
         getSettings(),
         loadProceduralIndex(),
         getSessionAllowlist(),
+        getQuickFixesState(),
       ]);
       return resolveProceduralRulesForHost(
         hostname,
         proceduralIndex,
         mergeSessionIntoSettings(settings, sessionAllowlisted),
+        quickFixes,
       );
     }
 
@@ -694,19 +807,20 @@ async function handleMessage(message, sender) {
       const tabId = typeof message.tabId === 'number' ? message.tabId : null;
       const rawHost = message.hostname || (tabId !== null ? tabHostMap.get(tabId) : null);
       const hostname = normalizeDomain(rawHost);
-      const [settings, cosmeticIndex, proceduralIndex, subscriptions, sessionAllowlisted] = await Promise.all([
+      const [settings, cosmeticIndex, proceduralIndex, subscriptions, sessionAllowlisted, quickFixes] = await Promise.all([
         getSettings(),
         loadCosmeticIndex(),
         loadProceduralIndex(),
         getSubscriptions(),
         getSessionAllowlist(),
+        getQuickFixesState(),
       ]);
       const effectiveSettings = mergeSessionIntoSettings(settings, sessionAllowlisted);
       const cosmetic = hostname
-        ? resolveCosmeticSelectorsForHost(hostname, cosmeticIndex, effectiveSettings, subscriptions)
+        ? resolveCosmeticSelectorsForHost(hostname, cosmeticIndex, effectiveSettings, subscriptions, quickFixes)
         : { active: false, selectors: [] };
       const procedural = hostname
-        ? resolveProceduralRulesForHost(hostname, proceduralIndex, effectiveSettings)
+        ? resolveProceduralRulesForHost(hostname, proceduralIndex, effectiveSettings, quickFixes)
         : { active: false, rules: [] };
       return {
         tabId,
@@ -851,17 +965,78 @@ async function handleMessage(message, sender) {
       const recentMatches = activeTab.tabId !== null
         ? (tabMatchedLogs.get(activeTab.tabId) ?? []).slice(0, 40)
         : [];
+      const blockedHosts = [...new Set(
+        (activeTab.tabId !== null ? (tabMatchedLogs.get(activeTab.tabId) ?? []) : [])
+          .map((item) => extractHostnameSafe(item.url))
+          .filter((h) => h && h !== activeTab.hostname),
+      )];
       return {
         settings,
         activeTab,
         siteAllowlisted,
         siteSessionPaused,
         sitePolicy,
+        siteMatrix: activeTab.hostname ? (settings.hostMatrix?.[activeTab.hostname] ?? {}) : {},
+        blockedHosts,
         blockedCount,
         recentMatches,
         meta,
         stats,
       };
+    }
+
+    case 'SET_HOST_MATRIX_RULE': {
+      const siteHost = normalizeDomain(message.hostname);
+      const tpHost = normalizeDomain(message.targetHost);
+      const mode = message.mode;
+      if (!siteHost || !tpHost || !['block', 'allow', 'neutral'].includes(mode)) {
+        throw new Error('Invalid host matrix parameters');
+      }
+      const [next, subs] = await Promise.all([
+        updateSettings((curr) => {
+          const nextMatrix = { ...(curr.hostMatrix || {}) };
+          const siteTargets = { ...(nextMatrix[siteHost] || {}) };
+          if (mode === 'neutral') {
+            delete siteTargets[tpHost];
+          } else {
+            siteTargets[tpHost] = mode;
+          }
+          if (Object.keys(siteTargets).length > 0) {
+            nextMatrix[siteHost] = siteTargets;
+          } else {
+            delete nextMatrix[siteHost];
+          }
+          return { ...curr, hostMatrix: nextMatrix };
+        }),
+        getSubscriptions(),
+      ]);
+      await syncEverythingWithChrome(next, subs);
+      maybeAutoSyncChrome(next, subs);
+      return {
+        settings: next,
+        siteMatrix: next.hostMatrix?.[siteHost] ?? {},
+      };
+    }
+
+    case 'CLEAR_HOST_MATRIX': {
+      const siteHost = normalizeDomain(message.hostname);
+      if (!siteHost) throw new Error('Invalid hostname');
+      const [next, subs] = await Promise.all([
+        updateSettings((curr) => {
+          const nextMatrix = { ...(curr.hostMatrix || {}) };
+          delete nextMatrix[siteHost];
+          return { ...curr, hostMatrix: nextMatrix };
+        }),
+        getSubscriptions(),
+      ]);
+      await syncEverythingWithChrome(next, subs);
+      maybeAutoSyncChrome(next, subs);
+      return { settings: next };
+    }
+
+    case 'SYNC_QUICK_FIXES': {
+      await refreshQuickFixesNow();
+      return buildOptionsPayload();
     }
 
     case 'TOGGLE_SESSION_ALLOWLIST': {
@@ -1210,5 +1385,26 @@ if (chrome.contextMenus?.onClicked) {
         void togglePermanentAllowlist(host).then(() => chrome.tabs.reload(tab.id));
       }
     }
+  });
+}
+
+if (chrome.commands?.onCommand) {
+  chrome.commands.onCommand.addListener((command) => {
+    void getActiveTabInfo().then((activeTab) => {
+      if (!activeTab?.tabId) return;
+      if (command === 'launch-zapper') {
+        void chrome.scripting.executeScript({
+          target: { tabId: activeTab.tabId },
+          files: ['src/content/zapper.js'],
+        });
+      } else if (command === 'launch-picker') {
+        void chrome.scripting.executeScript({
+          target: { tabId: activeTab.tabId },
+          files: ['src/content/picker.js'],
+        });
+      } else if (command === 'toggle-site-pause' && activeTab.hostname) {
+        void togglePermanentAllowlist(activeTab.hostname).then(() => chrome.tabs.reload(activeTab.tabId));
+      }
+    });
   });
 }

@@ -1,4 +1,5 @@
 import { parseCustomNetworkRule } from '../background/dynamic-rules.js';
+import { parseProceduralSelector } from '../background/procedural-parser.js';
 import {
   DEFAULT_FEATURES,
   getLocalDateKey,
@@ -447,7 +448,7 @@ function renderListsTab(data) {
   const { meta, subscriptions } = data;
 
   metaGeneratedAt.textContent = meta?.generatedAt
-    ? `Built ${formatDateDDMMYY(meta.generatedAt)}`
+    ? `Built ${formatDateDDMMYY(meta.generatedAt)}${meta.compactMode ? ' · Compact <30k' : ''}`
     : 'Built-in lists';
 
   renderRegionalPresets(subscriptions);
@@ -689,7 +690,14 @@ function renderQuotas(meta, quotas) {
 }
 
 const lastAutoUpdateEl = document.getElementById('last-auto-update');
+const quickFixesStatusEl = document.getElementById('quick-fixes-status');
+const syncQuickFixesBtn = document.getElementById('sync-quick-fixes-btn');
 const sitePoliciesList = document.getElementById('site-policies-list');
+const matrixSiteInput = document.getElementById('matrix-site-input');
+const matrixTargetInput = document.getElementById('matrix-target-input');
+const matrixModeSelect = document.getElementById('matrix-mode-select');
+const matrixAddBtn = document.getElementById('matrix-add-btn');
+const hostMatrixRulesList = document.getElementById('host-matrix-rules-list');
 const syncStatusBadge = document.getElementById('sync-status-badge');
 const syncPushBtn = document.getElementById('sync-push-btn');
 const syncPullBtn = document.getElementById('sync-pull-btn');
@@ -700,7 +708,80 @@ const SITE_POLICY_LABELS = {
   block3pScripts: 'Block 3p Scripts',
   block3pFrames: 'Block 3p Frames',
   blockRemoteFonts: 'Block Fonts',
+  blockJavascript: 'No JS',
 };
+
+function renderHostMatrixRules(hostMatrix) {
+  if (!hostMatrixRulesList) return;
+  hostMatrixRulesList.textContent = '';
+
+  const rows = [];
+  for (const [siteHost, targets] of Object.entries(hostMatrix || {})) {
+    for (const [tpHost, mode] of Object.entries(targets || {})) {
+      rows.push({ siteHost, tpHost, mode });
+    }
+  }
+  rows.sort((a, b) => `${a.siteHost}:${a.tpHost}`.localeCompare(`${b.siteHost}:${b.tpHost}`));
+
+  if (rows.length === 0) {
+    const empty = document.createElement('p');
+    empty.className = 'muted';
+    empty.textContent = 'No 3rd-party host matrix rules configured. Add one above or toggle inside the popup.';
+    hostMatrixRulesList.appendChild(empty);
+    return;
+  }
+
+  for (const { siteHost, tpHost, mode } of rows) {
+    const row = document.createElement('div');
+    row.className = 'item-row';
+
+    const main = document.createElement('div');
+    main.className = 'policy-row-main';
+
+    const label = document.createElement('span');
+    label.className = 'mono';
+    label.textContent = `${siteHost} -> ${tpHost}`;
+
+    const badge = document.createElement('span');
+    badge.className = mode === 'block' ? 'policy-tag is-strict' : 'policy-tag';
+    badge.textContent = mode.toUpperCase();
+    main.append(label, badge);
+
+    const actions = document.createElement('div');
+    actions.className = 'matrix-row-actions';
+
+    const flipBtn = document.createElement('button');
+    flipBtn.className = 'btn btn-secondary';
+    const nextMode = mode === 'block' ? 'allow' : 'block';
+    flipBtn.textContent = `Switch to ${nextMode}`;
+    flipBtn.addEventListener('click', async () => {
+      try {
+        await sendMessage({ type: 'SET_HOST_MATRIX_RULE', hostname: siteHost, targetHost: tpHost, mode: nextMode });
+        flashToast(`${siteHost} -> ${tpHost}: ${nextMode}`);
+        await loadOptions();
+      } catch (err) {
+        flashToast(err.message, true);
+      }
+    });
+
+    const delBtn = document.createElement('button');
+    delBtn.className = 'btn btn-danger';
+    delBtn.textContent = 'Remove';
+    delBtn.addEventListener('click', async () => {
+      try {
+        await sendMessage({ type: 'SET_HOST_MATRIX_RULE', hostname: siteHost, targetHost: tpHost, mode: 'neutral' });
+        flashToast(`Removed matrix rule ${siteHost} -> ${tpHost}`);
+        await loadOptions();
+      } catch (err) {
+        flashToast(err.message, true);
+      }
+    });
+
+    actions.append(flipBtn, delBtn);
+    row.append(main, actions);
+    hostMatrixRulesList.appendChild(row);
+  }
+}
 
 function renderSitePolicies(sitePolicies) {
   if (!sitePoliciesList) return;
@@ -783,11 +864,21 @@ function applyPayload(data) {
       syncStatusBadge.textContent = 'Not synced yet';
     }
   }
+  if (quickFixesStatusEl) {
+    if (data.quickFixes?.error) {
+      quickFixesStatusEl.textContent = `Error: ${data.quickFixes.error}`;
+    } else if (data.quickFixes?.lastSyncedAt) {
+      quickFixesStatusEl.textContent = `Synced ${formatDateDDMMYY(data.quickFixes.lastSyncedAt)} · ${data.quickFixes.networkCount} net · ${data.quickFixes.proceduralCount} proc`;
+    } else {
+      quickFixesStatusEl.textContent = 'Not synced yet';
+    }
+  }
   renderAllowlist(data.settings.allowlistedDomains);
   customNetworkText.value = data.settings.customNetworkRules.join('\n');
   updateNetworkValidationSummary();
   renderCosmeticRules(data.settings.customCosmeticRules);
   renderSitePolicies(data.settings.sitePolicies);
+  renderHostMatrixRules(data.settings.hostMatrix);
   renderQuotas(data.meta, data.quotas);
 }
 
@@ -1027,10 +1118,15 @@ async function addManualCosmeticRule() {
     flashToast('Enter a CSS selector', true);
     return;
   }
+  let validCssOrProc = false;
   try {
     document.querySelectorAll(selector);
+    validCssOrProc = true;
   } catch {
-    flashToast('Invalid CSS selector syntax', true);
+    validCssOrProc = Boolean(parseProceduralSelector(selector));
+  }
+  if (!validCssOrProc) {
+    flashToast('Invalid CSS, :style(), :remove-attr(), or procedural selector syntax', true);
     return;
   }
 
@@ -1047,6 +1143,43 @@ async function addManualCosmeticRule() {
 cosmeticAddBtn.addEventListener('click', () => {
   void addManualCosmeticRule();
 });
+
+if (syncQuickFixesBtn) {
+  syncQuickFixesBtn.addEventListener('click', async () => {
+    syncQuickFixesBtn.disabled = true;
+    syncQuickFixesBtn.textContent = 'Syncing...';
+    try {
+      const res = await sendMessage({ type: 'SYNC_QUICK_FIXES' });
+      applyPayload(res);
+      flashToast('Live Quick Fixes synced');
+    } catch (err) {
+      flashToast(err.message, true);
+    } finally {
+      syncQuickFixesBtn.disabled = false;
+      syncQuickFixesBtn.textContent = 'Sync Quick Fixes Now';
+    }
+  });
+}
+
+if (matrixAddBtn) {
+  matrixAddBtn.addEventListener('click', async () => {
+    const siteHost = normalizeDomain(matrixSiteInput.value);
+    const targetHost = normalizeDomain(matrixTargetInput.value);
+    const mode = matrixModeSelect.value;
+    if (!siteHost || !targetHost) {
+      flashToast('Enter both site host and 3p target host', true);
+      return;
+    }
+    try {
+      await sendMessage({ type: 'SET_HOST_MATRIX_RULE', hostname: siteHost, targetHost, mode });
+      matrixTargetInput.value = '';
+      flashToast(`Saved matrix rule: ${siteHost} -> ${targetHost} (${mode})`);
+      await loadOptions();
+    } catch (err) {
+      flashToast(err.message, true);
+    }
+  });
+}
 
 // URL Match Tester
 async function runUrlMatchTest() {
