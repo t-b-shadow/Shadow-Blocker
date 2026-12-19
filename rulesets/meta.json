@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-19T06:32:36.272Z",
+  "generatedAt": "2026-12-19T07:44:23.344Z",
   "rulesets": {
     "ads": {
       "rules": 58682,
@@ -20,15 +20,15 @@
       "limitations": []
     },
     "redirects": {
-      "rules": 5,
+      "rules": 14,
       "regexRules": 0,
       "errors": 0,
       "limitations": []
     }
   },
-  "totalRules": 118252,
+  "totalRules": 118261,
   "totalRegexRules": 0,
-  "redirectStubs": 16,
+  "redirectStubs": 17,
   "cosmetic": {
     "genericAds": 13330,
     "genericAnnoyances": 15313,

@@ -9,17 +9,17 @@ Shadow Blocker runs natively on Chrome's `declarativeNetRequest` engine with pre
 ## Key Features
 
 - **Native Network Blocking (`declarativeNetRequest`)**
-  - Compiles **118,252** static DNR rules across **4 rulesets** from upstream community lists (*EasyList*, *Peter Lowe's Ad & Tracking List*, *EasyPrivacy*, *EasyList Cookie*, and *Fanboy Notifications*) with zero truncation and `0` regex quota pressure.
+  - Compiles **118,261** static DNR rules across **4 rulesets** from upstream community lists (*EasyList*, *Peter Lowe's Ad & Tracking List*, *EasyPrivacy*, *EasyList Cookie*, and *Fanboy Notifications*) with zero truncation and `0` regex quota pressure.
   - Evaluates rules inside Chrome's C++ network stack with minimal memory and CPU overhead.
 - **Cosmetic Hiding & Exception Safety (`#@#`)**
   - Injects **13,330** generic ad selectors and **15,313** cookie/annoyance selectors natively at `document_start` via `chrome.scripting.registerContentScripts`.
   - Resolves **26,588** domain-scoped rule maps plus **533** conditional generic selectors (`302` ads, `231` annoyances) while honoring `#@#` site exceptions so legitimate UI elements are preserved.
   - Includes conservative scroll-unlock recovery when hidden cookie overlays leave `overflow: hidden` on `html` or `body`.
-- **YouTube Sponsored & Player Ad Blocking**
-  - **MAIN-world payload pruner (`src/content/youtube-main.js`):** Intercepts `ytInitialPlayerResponse`, `ytInitialData`, `ytplayer`, `JSON.parse`, `window.fetch`, `Response.prototype.json/text`, and `XMLHttpRequest` for `/youtubei/v1/` endpoints to strip `adPlacements`, `playerAds`, `adSlots`, `adBreakHeartbeatParams`, and sponsored feed items (`adSlotRenderer`, `promotedSparklesWebRenderer`, etc.).
-  - **DOM & Player fallback (`src/content/youtube-dom.js`):** Hides sponsored cards/banners and automatically mutes, fast-forwards, and clicks visible Skip buttons if a player ad enters `.ad-showing` or `.ad-interrupting`.
+- **YouTube Sponsored, Player Ad & Anti-Detection Engine**
+  - **MAIN-world stealth pruner (`src/content/youtube-main.js`):** Intercepts `ytInitialPlayerResponse`, `ytInitialData`, `ytplayer`, `JSON.parse`, `window.fetch`, `Response.prototype.json/text`, `navigator.sendBeacon`, and `XMLHttpRequest` for `/youtubei/v1/` endpoints to strip `adPlacements`, `playerAds`, `adSlots`, `adBreakHeartbeatParams`, `enforcementMessageViewModel`, `adBlockMessageRenderer`, and sponsored feed items. Short-circuits ad-bait/telemetry calls locally with synthetic `200 OK` responses, sets `google_ad_status = 1`, masks patched native function signatures (`toString()`), and avoids generic `.adsbox` CSS bait traps on YouTube.
+  - **DOM & Player fallback (`src/content/youtube-dom.js`):** Hides sponsored cards/banners and enforcement prompts, and automatically mutes, advances, and clicks visible Skip buttons if a player ad enters `.ad-showing` or `.ad-interrupting`.
 - **Local Redirect Stubs (`resources/`)**
-  - Ships **16** harmless local stub files (from `@adguard/scriptlets`) exposed via `web_accessible_resources` so pages expecting ad SDK scripts (`adsbygoogle.js`, `gpt.js`, `ima3.js`, `analytics.js`) resolve cleanly without breaking layouts.
+  - Ships **17** harmless local stub files (from `@adguard/scriptlets` plus `youtube-ad-status.js`) exposed via `web_accessible_resources` so pages expecting ad SDK scripts or YouTube `ad_status.js` / `ad_break` / `pagead` calls resolve cleanly with `200 OK` instead of `net::ERR_BLOCKED_BY_CLIENT`.
 - **Interactive Element Picker (`src/content/picker.js`)**
   - Isolated closed Shadow DOM overlay with element highlighting, mouse-wheel / button parent-child depth stepping, live selector preview, and persistent per-hostname CSS rules.
 - **Popup & Developer Diagnostics (`src/popup/`, `src/options/`)**
@@ -58,8 +58,8 @@ Shadow Blocker runs natively on Chrome's `declarativeNetRequest` engine with pre
 | `ads` | 58,682 | 0 | EasyList + Peter Lowe's Ad & Tracking List |
 | `privacy` | 57,052 | 0 | EasyPrivacy |
 | `annoyances` | 2,513 | 0 | EasyList Cookie (Fanboy Cookie Monster) + Fanboy Notifications |
-| `redirects` | 5 | 0 | Curated SDK redirects (`adsbygoogle`, `gpt`, `ima3`, `analytics`) |
-| **Total** | **118,252** | **0** | All within Chrome's 330k static pool & 1k regex cap |
+| `redirects` | 14 | 0 | Curated SDK & YouTube anti-detection redirects (`ad_status.js`, `ad_break`, `pagead`, `adsbygoogle`, `gpt`, `ima3`, `analytics`) |
+| **Total** | **118,261** | **0** | All within Chrome's 330k static pool & 1k regex cap |
 
 ---
 

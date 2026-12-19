@@ -119,13 +119,22 @@ test('compiled cosmetic rules include YouTube sponsored selectors and youtube-ma
 
   const sandboxWindow = {};
   const nativeFetchCalls = [];
-  sandboxWindow.fetch = async (url) => {
+  const nativeBeaconCalls = [];
+
+  const realParse = JSON.parse;
+  const realStringify = JSON.stringify;
+
+  function FakeFetch(url) {
     nativeFetchCalls.push(url);
-    return new FakeResponse(
-      JSON.stringify({ videoDetails: { title: 'Fetched' }, adPlacements: ['a'], playerAds: ['b'] }),
-      typeof url === 'string' ? url : url.url,
+    return Promise.resolve(
+      new FakeResponse(
+        realStringify({ videoDetails: { title: 'Fetched' }, adPlacements: ['a'], playerAds: ['b'] }),
+        typeof url === 'string' ? url : url.url,
+      ),
     );
-  };
+  }
+  sandboxWindow.fetch = FakeFetch;
+
   FakeResponse.prototype.clone = function clone() {
     return new FakeResponse(this._body, this.url);
   };
@@ -135,26 +144,59 @@ test('compiled cosmetic rules include YouTube sponsored selectors and youtube-ma
     },
   });
 
+  const fakeNavigator = {
+    sendBeacon(url) {
+      nativeBeaconCalls.push(url);
+      return true;
+    },
+  };
+
   const sandbox = {
     window: sandboxWindow,
-    JSON: { parse: JSON.parse, stringify: JSON.stringify },
+    navigator: fakeNavigator,
+    JSON: { parse: realParse, stringify: realStringify },
     Response: FakeResponse,
     Object,
     Array,
     WeakSet,
+    WeakMap,
     RegExp,
   };
   vm.runInNewContext(ytMainSource, sandbox);
+
+  // Stealth checks: ad_status canary, native toString masking, and local bait short-circuiting
+  assert.equal(sandboxWindow.google_ad_status, 1);
+  assert.ok(sandboxWindow.fetch.toString().includes('FakeFetch'));
+  assert.equal(sandbox.JSON.parse.toString(), Function.prototype.toString.call(realParse));
+
+  const baitRes = await sandboxWindow.fetch('https://googleads.g.doubleclick.net/pagead/id');
+  assert.equal(nativeFetchCalls.length, 0, 'Bait request should be short-circuited locally');
+  assert.equal(await baitRes.text(), '{}');
+
+  const beaconOk = fakeNavigator.sendBeacon('https://www.youtube.com/api/stats/ads?cpn=123', 'payload');
+  assert.equal(beaconOk, true);
+  assert.equal(nativeBeaconCalls.length, 0, 'Ad telemetry beacon should not leave browser');
 
   sandboxWindow.ytInitialPlayerResponse = {
     videoDetails: { videoId: 'abc123' },
     adPlacements: [{ adPlacementRenderer: {} }],
     playerAds: [{ playerLegacyDesktopWatchAdsRenderer: {} }],
     adSlots: [{ adSlotRenderer: {} }],
+    adBreakHeartbeatParams: 'abc',
+    auxiliaryUi: {
+      messageRenderers: {
+        enforcementMessageViewModel: { isVisible: true },
+      },
+    },
   };
   assert.equal('adPlacements' in sandboxWindow.ytInitialPlayerResponse, false);
   assert.equal('playerAds' in sandboxWindow.ytInitialPlayerResponse, false);
   assert.equal('adSlots' in sandboxWindow.ytInitialPlayerResponse, false);
+  assert.equal('adBreakHeartbeatParams' in sandboxWindow.ytInitialPlayerResponse, false);
+  assert.equal(
+    sandboxWindow.ytInitialPlayerResponse.auxiliaryUi.messageRenderers.enforcementMessageViewModel,
+    undefined,
+  );
   assert.equal(sandboxWindow.ytInitialPlayerResponse.videoDetails.videoId, 'abc123');
 
   sandboxWindow.ytplayer = {

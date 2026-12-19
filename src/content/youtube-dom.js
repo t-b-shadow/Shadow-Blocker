@@ -17,6 +17,8 @@
     'ytd-action-companion-ad-renderer',
     'ytd-search-pyv-renderer',
     'ytd-merch-shelf-renderer',
+    'ytd-enforcement-message-view-model',
+    'tp-yt-paper-dialog:has(ytd-enforcement-message-view-model)',
     'ad-slot-renderer',
     'ytm-companion-ad-renderer',
     'ytm-promoted-sparkles-web-renderer',
@@ -119,6 +121,28 @@
     }
   }
 
+  function dismissEnforcementOverlay() {
+    const enforcement = document.querySelector('ytd-enforcement-message-view-model');
+    if (!enforcement) return;
+
+    const dialog = enforcement.closest('tp-yt-paper-dialog');
+    if (dialog) {
+      dialog.remove();
+    } else {
+      enforcement.remove();
+    }
+
+    const backdrop = document.querySelector('tp-yt-iron-overlay-backdrop');
+    if (backdrop && !document.querySelector('tp-yt-paper-dialog[aria-hidden="false"]')) {
+      backdrop.remove();
+    }
+
+    const video = document.querySelector('#movie_player video.html5-main-video, video.html5-main-video');
+    if (video instanceof HTMLVideoElement && video.paused) {
+      video.play().catch(() => {});
+    }
+  }
+
   function handlePlayerAdFallback() {
     if (!active) return;
     const player = document.querySelector('.html5-video-player');
@@ -138,25 +162,28 @@
         };
       }
       video.muted = true;
-      try {
-        if (video.playbackRate < 16) {
-          video.playbackRate = 16;
-        }
-      } catch {
-        // Ignore clamped rate
+
+      const skipBtn = findVisibleSkipButton();
+      if (skipBtn) {
+        triggerSkipClick(skipBtn);
       }
 
-      if (Number.isFinite(video.duration) && video.duration > 0 && video.currentTime < video.duration - 0.1) {
+      if (
+        video.readyState >= 1 &&
+        Number.isFinite(video.duration) &&
+        video.duration > 0 &&
+        video.currentTime < video.duration - 0.1
+      ) {
+        try {
+          video.playbackRate = 8;
+        } catch {
+          // Ignore clamped rate
+        }
         try {
           video.currentTime = Math.max(0, video.duration - 0.05);
         } catch {
           // Ignore while stream metadata settles
         }
-      }
-
-      const skipBtn = findVisibleSkipButton();
-      if (skipBtn) {
-        triggerSkipClick(skipBtn);
       }
 
       if (adPollTimer === null) {
@@ -195,6 +222,7 @@
     sweepScheduled = true;
     queueMicrotask(() => {
       sweepScheduled = false;
+      dismissEnforcementOverlay();
       handlePlayerAdFallback();
       hideSponsoredBadgeCards();
     });

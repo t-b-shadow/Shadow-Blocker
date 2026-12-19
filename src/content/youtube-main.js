@@ -9,6 +9,8 @@
     'playerAds',
     'adSlots',
     'adBreakHeartbeatParams',
+    'enforcementMessageViewModel',
+    'adBlockMessageRenderer',
   ];
 
   const AD_RENDERER_KEYS = [
@@ -24,12 +26,56 @@
     'companionAdRenderer',
     'actionCompanionAdRenderer',
     'playerLegacyDesktopWatchAdsRenderer',
+    'enforcementMessageViewModel',
+    'adBlockMessageRenderer',
   ];
 
-  const AD_MARKER_HINT_RE = /adPlacements|playerAds|adSlots|adBreakHeartbeatParams|adSlotRenderer|promotedSparkles|promotedVideoRenderer|searchPyvRenderer|bannerPromoRenderer|statementBannerRenderer|inFeedAdLayoutRenderer/;
+  const AD_MARKER_HINT_RE = /adPlacements|playerAds|adSlots|adBreakHeartbeatParams|enforcementMessageViewModel|adBlockMessageRenderer|adSlotRenderer|promotedSparkles|promotedVideoRenderer|searchPyvRenderer|bannerPromoRenderer|statementBannerRenderer|inFeedAdLayoutRenderer/;
   const YT_API_PATH_RE = /\/youtubei\/v1\/(?:player|next|browse|search|get_watch)/;
+  const YT_BAIT_OR_TELEMETRY_RE = /(?:doubleclick\.net|googlesyndication\.com|googleadservices\.com|\/pagead\/|\/api\/stats\/ads|\/pcs\/activeview|\/ptracking|\/youtubei\/v1\/player\/ad_break|\/instream\/ad_status\.js)/i;
 
   const prunedRoots = new WeakSet();
+  const maskedToString = new WeakMap();
+  const nativeFnToString = Function.prototype.toString;
+
+  function maskAsNative(wrapperFn, nativeFn) {
+    if (typeof wrapperFn !== 'function' || typeof nativeFn !== 'function') {
+      return wrapperFn;
+    }
+    try {
+      maskedToString.set(wrapperFn, nativeFnToString.call(nativeFn));
+      if (nativeFn.name) {
+        Object.defineProperty(wrapperFn, 'name', { value: nativeFn.name, configurable: true });
+      }
+      if (typeof nativeFn.length === 'number') {
+        Object.defineProperty(wrapperFn, 'length', { value: nativeFn.length, configurable: true });
+      }
+    } catch {
+      // Ignore if non-configurable
+    }
+    return wrapperFn;
+  }
+
+  const patchedFnToString = function toString() {
+    if (maskedToString.has(this)) {
+      return maskedToString.get(this);
+    }
+    return nativeFnToString.call(this);
+  };
+  maskedToString.set(patchedFnToString, nativeFnToString.call(nativeFnToString));
+  try {
+    Function.prototype.toString = patchedFnToString;
+  } catch {
+    // Ignore if frozen
+  }
+
+  // Ensure DoubleClick ad_status canary checks see ads as active
+  if (typeof window.google_ad_status === 'undefined') {
+    window.google_ad_status = 1;
+  }
+  if (typeof window.yt_ad_status === 'undefined') {
+    window.yt_ad_status = 1;
+  }
 
   function isSponsoredItem(item) {
     if (!item || typeof item !== 'object') return false;
@@ -133,27 +179,65 @@
     }
   }
 
+  function createSyntheticResponse(reqUrl) {
+    const isScript = /\.js(?:$|\?)/i.test(reqUrl);
+    const body = isScript ? 'window.google_ad_status=1;' : '{}';
+    const contentType = isScript ? 'application/javascript' : 'application/json';
+    const res = new Response(body, {
+      status: 200,
+      statusText: 'OK',
+      headers: { 'Content-Type': contentType },
+    });
+    try {
+      Object.defineProperty(res, 'url', { value: reqUrl, configurable: true });
+    } catch {
+      // Ignore
+    }
+    return res;
+  }
+
   const nativeJsonParse = JSON.parse;
-  JSON.parse = function patchedJsonParse(text, reviver) {
+  const patchedJsonParse = function parse(text, reviver) {
     const parsed = nativeJsonParse.call(this, text, reviver);
     if (ytEnabled && typeof text === 'string' && AD_MARKER_HINT_RE.test(text)) {
       return pruneYouTubePayload(parsed);
     }
     return parsed;
   };
+  JSON.parse = maskAsNative(patchedJsonParse, nativeJsonParse);
 
   trapGlobalPayload('ytInitialPlayerResponse');
   trapGlobalPayload('ytInitialData');
   trapGlobalPayload('ytplayer', pruneYtPlayerObject);
 
+  if (typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function') {
+    const nativeSendBeacon = navigator.sendBeacon.bind(navigator);
+    const patchedSendBeacon = function sendBeacon(url, data) {
+      if (ytEnabled && typeof url === 'string' && YT_BAIT_OR_TELEMETRY_RE.test(url)) {
+        return true;
+      }
+      return nativeSendBeacon(url, data);
+    };
+    try {
+      navigator.sendBeacon = maskAsNative(patchedSendBeacon, navigator.sendBeacon);
+    } catch {
+      // Ignore if read-only
+    }
+  }
+
   if (typeof window.fetch === 'function' && typeof Response !== 'undefined') {
     const nativeFetch = window.fetch.bind(window);
-    window.fetch = async function patchedFetch(input, init) {
+    const patchedFetch = async function fetch(input, init) {
+      const reqUrl = typeof input === 'string' ? input : (input?.url || '');
+      if (ytEnabled && reqUrl && YT_BAIT_OR_TELEMETRY_RE.test(reqUrl)) {
+        return createSyntheticResponse(reqUrl);
+      }
+
       const response = await nativeFetch(input, init);
       if (!ytEnabled) return response;
 
-      const reqUrl = typeof input === 'string' ? input : (input?.url || response.url || '');
-      if (!YT_API_PATH_RE.test(reqUrl)) {
+      const resolvedUrl = reqUrl || response.url || '';
+      if (!YT_API_PATH_RE.test(resolvedUrl)) {
         return response;
       }
 
@@ -175,7 +259,7 @@
           headers: response.headers,
         });
         try {
-          Object.defineProperty(rewritten, 'url', { value: response.url || reqUrl });
+          Object.defineProperty(rewritten, 'url', { value: response.url || resolvedUrl, configurable: true });
         } catch {
           // Non-configurable in some environments
         }
@@ -184,11 +268,12 @@
         return response;
       }
     };
+    window.fetch = maskAsNative(patchedFetch, window.fetch);
   }
 
   if (typeof Response !== 'undefined' && Response.prototype) {
     const nativeJson = Response.prototype.json;
-    Response.prototype.json = function patchedResponseJson() {
+    const patchedResponseJson = function json() {
       const url = this.url || '';
       const promise = nativeJson.call(this);
       if (!ytEnabled) return promise;
@@ -202,6 +287,7 @@
               data.adPlacements ||
               data.playerAds ||
               data.adSlots ||
+              data.enforcementMessageViewModel ||
               data.contents)
           ) {
             return pruneYouTubePayload(data);
@@ -211,9 +297,10 @@
       }
       return promise;
     };
+    Response.prototype.json = maskAsNative(patchedResponseJson, nativeJson);
 
     const nativeText = Response.prototype.text;
-    Response.prototype.text = function patchedResponseText() {
+    const patchedResponseText = function text() {
       const url = this.url || '';
       const promise = nativeText.call(this);
       if (!ytEnabled || !YT_API_PATH_RE.test(url)) {
@@ -230,6 +317,7 @@
         return txt;
       });
     };
+    Response.prototype.text = maskAsNative(patchedResponseText, nativeText);
   }
 
   if (typeof XMLHttpRequest !== 'undefined') {

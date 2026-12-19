@@ -33,6 +33,8 @@ const CORE_STUBS = [
   'prebid-ads.js',
 ];
 
+const CUSTOM_LOCAL_STUBS = new Set(['youtube-ad-status.js']);
+
 const UNSUPPORTED_COSMETIC_PATTERN = /(?::-abp-|:has-text\(|:matches-css|:matches-path|:matches-attr|:upward\(|:xpath\(|:remove\(|:style\(|:nth-ancestor\(|:watch-attr\(|\[-\w+-|\$\$|\{\s*remove:)/i;
 
 /**
@@ -358,6 +360,116 @@ export function buildCuratedRedirectsRuleset(idOffset = 300000) {
         resourceTypes: ['script'],
       },
     },
+    // YouTube anti-detection redirects: return clean 200 OK local stubs instead
+    // of net::ERR_BLOCKED_BY_CLIENT on YouTube ad-bait & telemetry checks.
+    {
+      priority: 2000000,
+      action: {
+        type: 'redirect',
+        redirect: { extensionPath: '/resources/youtube-ad-status.js' },
+      },
+      condition: {
+        urlFilter: '||static.doubleclick.net/instream/ad_status.js',
+        initiatorDomains: ['youtube.com'],
+        resourceTypes: ['script'],
+      },
+    },
+    {
+      priority: 2000000,
+      action: {
+        type: 'redirect',
+        redirect: { extensionPath: '/resources/noopjson.json' },
+      },
+      condition: {
+        urlFilter: '||googleads.g.doubleclick.net/pagead/id',
+        initiatorDomains: ['youtube.com'],
+        resourceTypes: ['xmlhttprequest', 'script', 'other'],
+      },
+    },
+    {
+      priority: 2000000,
+      action: {
+        type: 'redirect',
+        redirect: { extensionPath: '/resources/noopjs.js' },
+      },
+      condition: {
+        urlFilter: '||youtube.com/pagead/',
+        initiatorDomains: ['youtube.com'],
+        resourceTypes: ['script'],
+      },
+    },
+    {
+      priority: 2000000,
+      action: {
+        type: 'redirect',
+        redirect: { extensionPath: '/resources/noopjson.json' },
+      },
+      condition: {
+        urlFilter: '||youtube.com/pagead/',
+        initiatorDomains: ['youtube.com'],
+        resourceTypes: ['xmlhttprequest', 'other'],
+      },
+    },
+    {
+      priority: 2000000,
+      action: {
+        type: 'redirect',
+        redirect: { extensionPath: '/resources/1x1-transparent.gif' },
+      },
+      condition: {
+        urlFilter: '||youtube.com/pagead/',
+        initiatorDomains: ['youtube.com'],
+        resourceTypes: ['image', 'ping'],
+      },
+    },
+    {
+      priority: 2000000,
+      action: {
+        type: 'redirect',
+        redirect: { extensionPath: '/resources/noopjson.json' },
+      },
+      condition: {
+        urlFilter: '||youtube.com/youtubei/v1/player/ad_break',
+        initiatorDomains: ['youtube.com'],
+        resourceTypes: ['xmlhttprequest', 'other'],
+      },
+    },
+    {
+      priority: 2000000,
+      action: {
+        type: 'redirect',
+        redirect: { extensionPath: '/resources/1x1-transparent.gif' },
+      },
+      condition: {
+        urlFilter: '||youtube.com/api/stats/ads',
+        initiatorDomains: ['youtube.com'],
+        resourceTypes: ['xmlhttprequest', 'image', 'ping', 'other'],
+      },
+    },
+    {
+      priority: 2000000,
+      action: {
+        type: 'redirect',
+        redirect: { extensionPath: '/resources/1x1-transparent.gif' },
+      },
+      condition: {
+        urlFilter: '||youtube.com/pcs/activeview',
+        initiatorDomains: ['youtube.com'],
+        resourceTypes: ['xmlhttprequest', 'image', 'ping', 'other'],
+      },
+    },
+    {
+      priority: 2000000,
+      action: {
+        type: 'redirect',
+        redirect: { extensionPath: '/resources/1x1-transparent.gif' },
+      },
+      condition: {
+        urlFilter: '||youtube.com/ptracking',
+        initiatorDomains: ['youtube.com'],
+        resourceTypes: ['xmlhttprequest', 'image', 'ping', 'other'],
+      },
+    },
   ];
   return assignRuleIds(raw, idOffset);
 }
@@ -376,8 +488,12 @@ async function syncRedirectResources(allRulesets) {
   }
 
   for (const filename of neededFiles) {
-    const src = path.join(SCRIPTLET_REDIRECTS_DIR, filename);
     const dst = path.join(RESOURCES_DIR, filename);
+    if (CUSTOM_LOCAL_STUBS.has(filename)) {
+      await fs.access(dst);
+      continue;
+    }
+    const src = path.join(SCRIPTLET_REDIRECTS_DIR, filename);
     try {
       await fs.copyFile(src, dst);
     } catch (err) {

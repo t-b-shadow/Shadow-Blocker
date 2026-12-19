@@ -193,10 +193,19 @@ export async function syncCosmeticContentScripts(settings) {
   const toRegister = [];
 
   if (settings.enabledRulesets.ads) {
+    // Exclude generic bait CSS (e.g. .adsbox) on YouTube so DOM canary checks
+    // do not detect cosmetic stylesheets; YouTube uses its own rules instead.
+    const adsExcludeMatches = [
+      ...new Set([
+        ...excludeMatches,
+        '*://*.youtube.com/*',
+        '*://youtube.com/*',
+      ]),
+    ];
     toRegister.push({
       id: 'shadow-cosmetic-ads',
       matches: ['<all_urls>'],
-      ...(excludeMatches.length > 0 ? { excludeMatches } : {}),
+      excludeMatches: adsExcludeMatches,
       css: ['rulesets/cosmetic-ads.css'],
       runAt: 'document_start',
       allFrames: true,
