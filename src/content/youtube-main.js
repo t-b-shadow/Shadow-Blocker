@@ -3,6 +3,7 @@
   window.__shadowBlockerYtMainActive = true;
 
   let ytEnabled = true;
+  let ytAutoSkip = true;
 
   const AD_PLAYER_KEYS = [
     'adPlacements',
@@ -31,8 +32,8 @@
   ];
 
   const AD_MARKER_HINT_RE = /adPlacements|playerAds|adSlots|adBreakHeartbeatParams|enforcementMessageViewModel|adBlockMessageRenderer|adSlotRenderer|promotedSparkles|promotedVideoRenderer|searchPyvRenderer|bannerPromoRenderer|statementBannerRenderer|inFeedAdLayoutRenderer/;
-  const YT_API_PATH_RE = /\/youtubei\/v1\/(?:player|next|browse|search|get_watch)/;
-  const YT_BAIT_OR_TELEMETRY_RE = /(?:doubleclick\.net|googlesyndication\.com|googleadservices\.com|\/pagead\/|\/api\/stats\/ads|\/pcs\/activeview|\/ptracking|\/youtubei\/v1\/player\/ad_break|\/instream\/ad_status\.js)/i;
+  const YT_API_PATH_RE = /\/(?:youtubei\/v1\/(?:player|next|browse|search|get_watch|resolve_url|reel\/reel_item_watch)|(?:watch|playlist)(?:\?|$))/;
+  const YT_BAIT_OR_TELEMETRY_RE = /(?:doubleclick\.net|googlesyndication\.com|googleadservices\.com|\/pagead\/|\/get_midroll_info|\/api\/stats\/(?:ads|qoe)|\/pcs\/activeview|\/ptracking|\/youtubei\/v1\/player\/ad_break|\/instream\/ad_status\.js)/i;
 
   const prunedRoots = new WeakSet();
   const maskedToString = new WeakMap();
@@ -370,10 +371,121 @@
     }
   }
 
+  // Accelerate YouTube's ~17s ad-fallback stall timers (uAssets nano-stb equivalent)
+  if (typeof window.setTimeout === 'function') {
+    const nativeSetTimeout = window.setTimeout;
+    const patchedSetTimeout = function setTimeout(callback, delay, ...rest) {
+      let nextDelay = delay;
+      if (
+        ytEnabled &&
+        typeof nextDelay === 'number' &&
+        nextDelay >= 15000 &&
+        nextDelay <= 20000
+      ) {
+        let src = '';
+        try {
+          src = typeof callback === 'function'
+            ? patchedFnToString.call(callback)
+            : String(callback ?? '');
+        } catch {
+          src = '';
+        }
+        if (/\[native code\]|adBlock|abnormality|adBreak|adSlot|skip/i.test(src)) {
+          nextDelay = Math.max(1, Math.round(nextDelay * 0.001));
+        }
+      }
+      return nativeSetTimeout.call(this, callback, nextDelay, ...rest);
+    };
+    try {
+      window.setTimeout = maskAsNative(patchedSetTimeout, nativeSetTimeout);
+    } catch {
+      // Ignore if read-only
+    }
+  }
+
+  let playerRescueTimer = null;
+
+  function tryRescueMainPlayer() {
+    if (!ytEnabled || !ytAutoSkip || typeof document === 'undefined') return;
+    const player = document.getElementById?.('movie_player');
+    if (!player) return;
+
+    let adOngoing = false;
+    try {
+      const stats = player.getStatsForNerds?.();
+      const progress = player.getProgressState?.();
+      if (
+        stats?.debug_info?.startsWith?.('SSAP, AD') &&
+        progress &&
+        Number.isFinite(progress.duration) &&
+        progress.duration > 0 &&
+        progress.current < progress.duration - 0.5
+      ) {
+        adOngoing = true;
+        player.seekTo?.(progress.duration);
+        player.playVideo?.();
+      }
+    } catch {
+      // Ignore transient player API errors
+    }
+
+    const isAdShowing =
+      player.classList?.contains?.('ad-showing') ||
+      player.classList?.contains?.('ad-interrupting');
+    if (isAdShowing) {
+      adOngoing = true;
+      try {
+        player.skipAd?.();
+        player.finishAd?.();
+      } catch {
+        // Ignore if unsupported
+      }
+      try {
+        const resp = player.getPlayerResponse?.();
+        if (resp && (resp.adPlacements || resp.playerAds || resp.adSlots)) {
+          pruneYouTubePayload(resp);
+        }
+      } catch {
+        // Ignore
+      }
+      try {
+        const progress = player.getProgressState?.();
+        if (
+          progress &&
+          Number.isFinite(progress.duration) &&
+          progress.duration > 0 &&
+          progress.current < progress.duration - 0.25 &&
+          progress.loaded >= progress.duration - 0.5
+        ) {
+          player.seekTo?.(progress.duration);
+        }
+      } catch {
+        // Ignore
+      }
+    }
+
+    if (adOngoing && playerRescueTimer === null && typeof window.setInterval === 'function') {
+      playerRescueTimer = window.setInterval(tryRescueMainPlayer, 250);
+    } else if (!adOngoing && playerRescueTimer !== null && typeof window.clearInterval === 'function') {
+      window.clearInterval(playerRescueTimer);
+      playerRescueTimer = null;
+    }
+  }
+
+  if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+    for (const evt of ['loadedmetadata', 'playing', 'waiting', 'DOMContentLoaded']) {
+      document.addEventListener(evt, tryRescueMainPlayer, true);
+    }
+  }
+
   if (typeof window.addEventListener === 'function') {
+    window.addEventListener('yt-navigate-finish', tryRescueMainPlayer);
     window.addEventListener('__shadowBlockerYtConfig', (event) => {
       if (event?.detail && typeof event.detail.enabled === 'boolean') {
         ytEnabled = event.detail.enabled;
+      }
+      if (event?.detail && typeof event.detail.autoSkip === 'boolean') {
+        ytAutoSkip = event.detail.autoSkip;
       }
     });
   }

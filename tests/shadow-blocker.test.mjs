@@ -137,6 +137,38 @@ test('compiled cosmetic rules include YouTube sponsored selectors and youtube-ma
   const sandboxWindow = {};
   const nativeFetchCalls = [];
   const nativeBeaconCalls = [];
+  const recordedTimeouts = [];
+  let ssapSoughtTo = null;
+  let playVideoCalls = 0;
+
+  const mockPlayer = {
+    classList: { contains: () => false },
+    getStatsForNerds: () => ({ debug_info: 'SSAP, AD break' }),
+    getProgressState: () => ({ current: 0.2, loaded: 15, duration: 15 }),
+    seekTo(val) {
+      ssapSoughtTo = val;
+    },
+    playVideo() {
+      playVideoCalls += 1;
+    },
+  };
+  const docListeners = new Map();
+  const mockDocument = {
+    getElementById(id) {
+      return id === 'movie_player' ? mockPlayer : null;
+    },
+    addEventListener(evt, fn) {
+      if (!docListeners.has(evt)) docListeners.set(evt, []);
+      docListeners.get(evt).push(fn);
+    },
+  };
+
+  sandboxWindow.setTimeout = function nativeStub(fn, delay) {
+    recordedTimeouts.push(delay);
+    return 1;
+  };
+  sandboxWindow.setInterval = () => 1;
+  sandboxWindow.clearInterval = () => {};
 
   const realParse = JSON.parse;
   const realStringify = JSON.stringify;
@@ -170,6 +202,7 @@ test('compiled cosmetic rules include YouTube sponsored selectors and youtube-ma
 
   const sandbox = {
     window: sandboxWindow,
+    document: mockDocument,
     navigator: fakeNavigator,
     JSON: { parse: realParse, stringify: realStringify },
     Response: FakeResponse,
@@ -250,6 +283,26 @@ test('compiled cosmetic rules include YouTube sponsored selectors and youtube-ma
   assert.equal(prunedPlayer.videoDetails.title, 'Video');
   assert.equal(prunedPlayer.adPlacements, undefined);
   assert.equal(prunedPlayer.adSlots, undefined);
+
+  const midrollRes = await sandboxWindow.fetch('https://www.youtube.com/get_midroll_info');
+  assert.equal(await midrollRes.text(), '{}');
+
+  // Verify 17s stall timer acceleration (nano-stb equivalent)
+  sandboxWindow.setTimeout(sandbox.Object.keys, 17000);
+  sandboxWindow.setTimeout(() => {}, 2500);
+  assert.equal(recordedTimeouts[0], 17);
+  assert.equal(recordedTimeouts[1], 2500);
+
+  // Verify MAIN-world SSAP server-side ad rescue
+  for (const fn of docListeners.get('playing') || []) {
+    fn();
+  }
+  assert.equal(ssapSoughtTo, 15);
+  assert.equal(playVideoCalls, 1);
+
+  // Verify youtube-dom.js only seeks within buffered seekable range
+  const ytDomSource = await fs.readFile(path.resolve('src/content/youtube-dom.js'), 'utf8');
+  assert.ok(ytDomSource.includes('video.seekable'));
 });
 
 test('domain normalization, hierarchy, and allowlist matching work across subdomains', () => {

@@ -52,8 +52,11 @@
 
   const SKIP_BUTTON_SELECTORS = [
     '.ytp-skip-ad-button',
+    '.ytp-skip-ad-button-modern',
     '.ytp-ad-skip-button',
     '.ytp-ad-skip-button-modern',
+    '.ytp-ad-skip-button-container button',
+    '[id^="skip-button:"] button',
     'button[class*="skip-ad"]',
     'button[class*="ad-skip"]',
     '.ytp-skip-ad-button__text',
@@ -169,22 +172,46 @@
         triggerSkipClick(skipBtn);
       }
 
-      if (
-        autoSkipEnabled &&
-        video.readyState >= 1 &&
-        Number.isFinite(video.duration) &&
-        video.duration > 0 &&
-        video.currentTime < video.duration - 0.1
-      ) {
-        try {
-          video.playbackRate = 8;
-        } catch {
-          // Ignore clamped rate
+      if (autoSkipEnabled) {
+        // Keep muted ad advancing cleanly without seeking past unbuffered MSE data
+        for (const rate of [16, 8, 4]) {
+          try {
+            video.playbackRate = rate;
+            break;
+          } catch {
+            // Try next supported rate
+          }
         }
+        if (video.paused) {
+          video.play().catch(() => {});
+        }
+
+        let seekableEnd = 0;
         try {
-          video.currentTime = Math.max(0, video.duration - 0.05);
+          if (video.seekable && video.seekable.length > 0) {
+            seekableEnd = video.seekable.end(video.seekable.length - 1);
+          }
         } catch {
-          // Ignore while stream metadata settles
+          seekableEnd = 0;
+        }
+
+        if (
+          video.readyState >= 2 &&
+          Number.isFinite(video.duration) &&
+          video.duration > 0 &&
+          seekableEnd > video.currentTime + 0.35
+        ) {
+          const safeTarget = Math.min(
+            Math.max(0, video.duration - 0.1),
+            Math.max(0, seekableEnd - 0.05),
+          );
+          if (safeTarget > video.currentTime + 0.35) {
+            try {
+              video.currentTime = safeTarget;
+            } catch {
+              // Ignore while media buffers settle
+            }
+          }
         }
       }
 
@@ -245,6 +272,14 @@
     (response) => {
       if (chrome.runtime.lastError || !response?.ok) return;
       autoSkipEnabled = response.youtubeAutoSkip !== false;
+      window.dispatchEvent(
+        new CustomEvent('__shadowBlockerYtConfig', {
+          detail: {
+            enabled: Boolean(response.active && response.youtubeShield),
+            autoSkip: autoSkipEnabled,
+          },
+        }),
+      );
       if (!response.active || !response.youtubeShield) {
         shutdownYouTubeBlocking();
       }

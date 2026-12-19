@@ -849,12 +849,72 @@ export function buildCuratedRedirectsRuleset(idOffset = 300000) {
       priority: 2000000,
       action: {
         type: 'redirect',
+        redirect: { extensionPath: '/resources/noopjs.js' },
+      },
+      condition: {
+        urlFilter: '||googleads.g.doubleclick.net/pagead/',
+        initiatorDomains: ['youtube.com'],
+        resourceTypes: ['script'],
+      },
+    },
+    {
+      priority: 2000000,
+      action: {
+        type: 'redirect',
         redirect: { extensionPath: '/resources/noopjson.json' },
       },
       condition: {
-        urlFilter: '||googleads.g.doubleclick.net/pagead/id',
+        urlFilter: '||googleads.g.doubleclick.net/pagead/',
         initiatorDomains: ['youtube.com'],
-        resourceTypes: ['xmlhttprequest', 'script', 'other'],
+        resourceTypes: ['xmlhttprequest', 'other'],
+      },
+    },
+    {
+      priority: 2000000,
+      action: {
+        type: 'redirect',
+        redirect: { extensionPath: '/resources/1x1-transparent.gif' },
+      },
+      condition: {
+        urlFilter: '||googleads.g.doubleclick.net/pagead/',
+        initiatorDomains: ['youtube.com'],
+        resourceTypes: ['image', 'ping'],
+      },
+    },
+    {
+      priority: 2000000,
+      action: {
+        type: 'redirect',
+        redirect: { extensionPath: '/resources/googlesyndication-adsbygoogle.js' },
+      },
+      condition: {
+        urlFilter: '||pagead2.googlesyndication.com/pagead/',
+        initiatorDomains: ['youtube.com'],
+        resourceTypes: ['script'],
+      },
+    },
+    {
+      priority: 2000000,
+      action: {
+        type: 'redirect',
+        redirect: { extensionPath: '/resources/noopjson.json' },
+      },
+      condition: {
+        urlFilter: '||pagead2.googlesyndication.com/pagead/',
+        initiatorDomains: ['youtube.com'],
+        resourceTypes: ['xmlhttprequest', 'other'],
+      },
+    },
+    {
+      priority: 2000000,
+      action: {
+        type: 'redirect',
+        redirect: { extensionPath: '/resources/1x1-transparent.gif' },
+      },
+      condition: {
+        urlFilter: '||pagead2.googlesyndication.com/pagead/',
+        initiatorDomains: ['youtube.com'],
+        resourceTypes: ['image', 'ping'],
       },
     },
     {
@@ -909,10 +969,34 @@ export function buildCuratedRedirectsRuleset(idOffset = 300000) {
       priority: 2000000,
       action: {
         type: 'redirect',
+        redirect: { extensionPath: '/resources/noopjson.json' },
+      },
+      condition: {
+        urlFilter: '||youtube.com/get_midroll_info',
+        initiatorDomains: ['youtube.com'],
+        resourceTypes: ['xmlhttprequest', 'other'],
+      },
+    },
+    {
+      priority: 2000000,
+      action: {
+        type: 'redirect',
         redirect: { extensionPath: '/resources/1x1-transparent.gif' },
       },
       condition: {
         urlFilter: '||youtube.com/api/stats/ads',
+        initiatorDomains: ['youtube.com'],
+        resourceTypes: ['xmlhttprequest', 'image', 'ping', 'other'],
+      },
+    },
+    {
+      priority: 2000000,
+      action: {
+        type: 'redirect',
+        redirect: { extensionPath: '/resources/1x1-transparent.gif' },
+      },
+      condition: {
+        urlFilter: '||youtube.com/api/stats/qoe?*event=streamingstats',
         initiatorDomains: ['youtube.com'],
         resourceTypes: ['xmlhttprequest', 'image', 'ping', 'other'],
       },
