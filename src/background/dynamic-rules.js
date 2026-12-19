@@ -139,6 +139,52 @@ export function buildDynamicRules(settings, subscriptions = []) {
     });
   }
 
+  if (settings.features?.stripTrackingHeaders !== false) {
+    const cond = {
+      urlFilter: '|http*',
+      resourceTypes: ALL_RESOURCE_TYPES,
+    };
+    if (settings.allowlistedDomains.length > 0) {
+      cond.excludedInitiatorDomains = settings.allowlistedDomains.slice(0, 4000);
+    }
+    rules.push({
+      id: DYNAMIC_ID_BASE.HEADER_TRACKING,
+      priority: RULE_PRIORITY.HEADER_HARDENING,
+      action: {
+        type: 'modifyHeaders',
+        requestHeaders: [
+          { header: 'x-client-data', operation: 'remove' },
+          { header: 'attribution-reporting-eligible', operation: 'remove' },
+        ],
+        responseHeaders: [
+          { header: 'attribution-reporting-register-source', operation: 'remove' },
+          { header: 'attribution-reporting-register-trigger', operation: 'remove' },
+        ],
+      },
+      condition: cond,
+    });
+  }
+
+  if (settings.features?.stripThirdPartyReferer === true) {
+    const cond = {
+      urlFilter: '|http*',
+      domainType: 'thirdParty',
+      resourceTypes: SUBRESOURCE_TYPES,
+    };
+    if (settings.allowlistedDomains.length > 0) {
+      cond.excludedInitiatorDomains = settings.allowlistedDomains.slice(0, 4000);
+    }
+    rules.push({
+      id: DYNAMIC_ID_BASE.HEADER_REFERER,
+      priority: RULE_PRIORITY.HEADER_HARDENING,
+      action: {
+        type: 'modifyHeaders',
+        requestHeaders: [{ header: 'referer', operation: 'remove' }],
+      },
+      condition: cond,
+    });
+  }
+
   const allowlist = settings.allowlistedDomains.slice(0, 4000);
 
   allowlist.forEach((domain, idx) => {
@@ -162,6 +208,55 @@ export function buildDynamicRules(settings, subscriptions = []) {
       },
     });
   });
+
+  // Per-site granular mode overrides (3p scripts, 3p frames, remote fonts)
+  let policyOffset = 0;
+  const maxPolicyRules = 990;
+  for (const [rawHost, policy] of Object.entries(settings.sitePolicies ?? {})) {
+    const host = normalizeDomain(rawHost);
+    if (!host || !policy) continue;
+
+    if (policy.block3pScripts && policyOffset < maxPolicyRules) {
+      rules.push({
+        id: DYNAMIC_ID_BASE.SITE_POLICY + policyOffset,
+        priority: RULE_PRIORITY.SITE_POLICY,
+        action: { type: 'block' },
+        condition: {
+          initiatorDomains: [host],
+          domainType: 'thirdParty',
+          resourceTypes: ['script'],
+        },
+      });
+      policyOffset += 1;
+    }
+
+    if (policy.block3pFrames && policyOffset < maxPolicyRules) {
+      rules.push({
+        id: DYNAMIC_ID_BASE.SITE_POLICY + policyOffset,
+        priority: RULE_PRIORITY.SITE_POLICY,
+        action: { type: 'block' },
+        condition: {
+          initiatorDomains: [host],
+          domainType: 'thirdParty',
+          resourceTypes: ['sub_frame'],
+        },
+      });
+      policyOffset += 1;
+    }
+
+    if (policy.blockRemoteFonts && policyOffset < maxPolicyRules) {
+      rules.push({
+        id: DYNAMIC_ID_BASE.SITE_POLICY + policyOffset,
+        priority: RULE_PRIORITY.SITE_POLICY,
+        action: { type: 'block' },
+        condition: {
+          initiatorDomains: [host],
+          resourceTypes: ['font'],
+        },
+      });
+      policyOffset += 1;
+    }
+  }
 
   const maxCustom = 9000;
   let customOffset = 0;
@@ -259,13 +354,20 @@ export async function syncCosmeticContentScripts(settings) {
     return;
   }
 
+  const noCosmeticHosts = Object.entries(settings.sitePolicies ?? {})
+    .filter(([, pol]) => pol?.noCosmetic === true)
+    .map(([host]) => host);
   const excludeMatches = buildExcludeMatchPatterns(settings.allowlistedDomains);
+  const cosmeticExcludeMatches = buildExcludeMatchPatterns([
+    ...settings.allowlistedDomains,
+    ...noCosmeticHosts,
+  ]);
   const toRegister = [];
 
   if (settings.enabledRulesets.ads) {
     const adsExcludeMatches = [
       ...new Set([
-        ...excludeMatches,
+        ...cosmeticExcludeMatches,
         '*://*.youtube.com/*',
         '*://youtube.com/*',
       ]),
@@ -284,7 +386,13 @@ export async function syncCosmeticContentScripts(settings) {
       toRegister.push({
         id: 'shadow-scriptlets',
         matches: ['<all_urls>'],
-        excludeMatches: adsExcludeMatches,
+        excludeMatches: [
+          ...new Set([
+            ...excludeMatches,
+            '*://*.youtube.com/*',
+            '*://youtube.com/*',
+          ]),
+        ],
         js: ['rulesets/scriptlets-bundle.js'],
         world: 'MAIN',
         runAt: 'document_start',
@@ -298,7 +406,7 @@ export async function syncCosmeticContentScripts(settings) {
     toRegister.push({
       id: 'shadow-cosmetic-annoyances',
       matches: ['<all_urls>'],
-      ...(excludeMatches.length > 0 ? { excludeMatches } : {}),
+      ...(cosmeticExcludeMatches.length > 0 ? { excludeMatches: cosmeticExcludeMatches } : {}),
       css: ['rulesets/cosmetic-annoyances.css'],
       runAt: 'document_start',
       allFrames: true,

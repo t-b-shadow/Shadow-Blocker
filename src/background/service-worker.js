@@ -1,9 +1,11 @@
 import {
   RULE_PRIORITY,
   DEFAULT_SETTINGS,
+  SITE_POLICY_KEYS,
   getDomainHierarchy,
   getLocalDateKey,
   getSettings,
+  getSitePolicy,
   getStats,
   getSubscriptions,
   isDomainInList,
@@ -159,10 +161,56 @@ async function configureBadge(settings) {
   }
 }
 
+const SUBSCRIPTION_ALARM_NAME = 'shadow-update-subscriptions';
+const AUTO_UPDATE_KEY = 'shadowBlockerLastAutoUpdate';
+
+async function syncSubscriptionAlarm(settings) {
+  if (!chrome.alarms) return;
+  try {
+    const enabled = Boolean(settings.enabledGlobal && settings.features?.autoUpdateSubscriptions !== false);
+    if (enabled) {
+      const existing = await chrome.alarms.get(SUBSCRIPTION_ALARM_NAME);
+      if (!existing) {
+        chrome.alarms.create(SUBSCRIPTION_ALARM_NAME, { periodInMinutes: 1440 });
+      }
+    } else {
+      await chrome.alarms.clear(SUBSCRIPTION_ALARM_NAME);
+    }
+  } catch (err) {
+    console.warn('Alarm setup warning:', err);
+  }
+}
+
+async function refreshEnabledSubscriptions(targetId = null) {
+  const [subs, settings] = await Promise.all([getSubscriptions(), getSettings()]);
+  const nextSubs = await Promise.all(subs.map(async (sub) => {
+    if (targetId && sub.id !== targetId) return sub;
+    if (!targetId && !sub.enabled) return sub;
+    try {
+      const text = await fetchSubscriptionText(sub.url);
+      const compiled = compileCustomFilterList(text);
+      return {
+        ...sub,
+        lastUpdated: new Date().toISOString(),
+        error: null,
+        networkRules: compiled.networkRules,
+        cosmeticGeneric: compiled.cosmeticGeneric,
+        cosmeticDomains: compiled.cosmeticDomains,
+      };
+    } catch (err) {
+      return { ...sub, error: err?.message ?? 'Refresh failed' };
+    }
+  }));
+  const saved = await saveSubscriptions(nextSubs);
+  await syncAllRulesWithChrome(settings, saved);
+  return saved;
+}
+
 async function initializeExtension() {
   const [settings, subscriptions] = await Promise.all([getSettings(), getSubscriptions()]);
   await syncAllRulesWithChrome(settings, subscriptions);
   await configureBadge(settings);
+  await syncSubscriptionAlarm(settings);
 }
 
 chrome.runtime.onInstalled.addListener(() => {
@@ -172,6 +220,19 @@ chrome.runtime.onInstalled.addListener(() => {
 chrome.runtime.onStartup.addListener(() => {
   void initializeExtension();
 });
+
+if (chrome.alarms?.onAlarm) {
+  chrome.alarms.onAlarm.addListener((alarm) => {
+    if (alarm.name !== SUBSCRIPTION_ALARM_NAME) return;
+    getSettings()
+      .then(async (settings) => {
+        if (!settings.enabledGlobal || settings.features?.autoUpdateSubscriptions === false) return;
+        await refreshEnabledSubscriptions();
+        await chrome.storage.local.set({ [AUTO_UPDATE_KEY]: new Date().toISOString() });
+      })
+      .catch((err) => console.warn('Scheduled subscription update failed:', err));
+  });
+}
 
 function extractHostnameSafe(rawUrl) {
   try {
@@ -346,6 +407,7 @@ async function buildOptionsPayload() {
     availableStaticRules,
     dynamicRules,
     enabledRulesets,
+    autoUpdateStored,
   ] = await Promise.all([
     getSettings(),
     getSubscriptions(),
@@ -354,6 +416,7 @@ async function buildOptionsPayload() {
     chrome.declarativeNetRequest.getAvailableStaticRuleCount(),
     chrome.declarativeNetRequest.getDynamicRules(),
     chrome.declarativeNetRequest.getEnabledRulesets(),
+    chrome.storage.local.get(AUTO_UPDATE_KEY),
   ]);
 
   return {
@@ -361,6 +424,7 @@ async function buildOptionsPayload() {
     subscriptions: summarizeSubscriptions(subscriptions),
     stats,
     meta,
+    lastAutoUpdateAt: autoUpdateStored[AUTO_UPDATE_KEY] ?? null,
     quotas: {
       availableStaticRules,
       dynamicRulesCount: dynamicRules.length,
@@ -507,6 +571,9 @@ async function handleMessage(message, sender) {
       const siteAllowlisted = activeTab.hostname
         ? isDomainInList(activeTab.hostname, settings.allowlistedDomains)
         : false;
+      const sitePolicy = activeTab.hostname
+        ? getSitePolicy(activeTab.hostname, settings.sitePolicies)
+        : getSitePolicy(null, settings.sitePolicies);
       const blockedCount = await getMatchedCountForTab(activeTab.tabId);
       const recentMatches = activeTab.tabId !== null
         ? (tabMatchedLogs.get(activeTab.tabId) ?? []).slice(0, 40)
@@ -515,11 +582,61 @@ async function handleMessage(message, sender) {
         settings,
         activeTab,
         siteAllowlisted,
+        sitePolicy,
         blockedCount,
         recentMatches,
         meta,
         stats,
       };
+    }
+
+    case 'TOGGLE_SITE_POLICY': {
+      const domain = normalizeDomain(message.hostname);
+      const key = message.policyKey;
+      if (!domain || !SITE_POLICY_KEYS.includes(key)) {
+        throw new Error('Invalid site policy parameters');
+      }
+      const [next, subs] = await Promise.all([
+        updateSettings((curr) => {
+          const nextPolicies = { ...(curr.sitePolicies || {}) };
+          const currentHostPolicy = { ...(nextPolicies[domain] || {}) };
+          const targetVal = typeof message.enabled === 'boolean'
+            ? message.enabled
+            : !currentHostPolicy[key];
+          if (targetVal) {
+            currentHostPolicy[key] = true;
+          } else {
+            delete currentHostPolicy[key];
+          }
+          if (Object.keys(currentHostPolicy).length > 0) {
+            nextPolicies[domain] = currentHostPolicy;
+          } else {
+            delete nextPolicies[domain];
+          }
+          return { ...curr, sitePolicies: nextPolicies };
+        }),
+        getSubscriptions(),
+      ]);
+      await syncAllRulesWithChrome(next, subs);
+      return {
+        settings: next,
+        sitePolicy: getSitePolicy(domain, next.sitePolicies),
+      };
+    }
+
+    case 'CLEAR_SITE_POLICY': {
+      const domain = normalizeDomain(message.hostname);
+      if (!domain) throw new Error('Invalid hostname');
+      const [next, subs] = await Promise.all([
+        updateSettings((curr) => {
+          const nextPolicies = { ...(curr.sitePolicies || {}) };
+          delete nextPolicies[domain];
+          return { ...curr, sitePolicies: nextPolicies };
+        }),
+        getSubscriptions(),
+      ]);
+      await syncAllRulesWithChrome(next, subs);
+      return { settings: next };
     }
 
     case 'TOGGLE_GLOBAL': {
@@ -532,6 +649,7 @@ async function handleMessage(message, sender) {
       ]);
       await syncAllRulesWithChrome(next, subs);
       await configureBadge(next);
+      await syncSubscriptionAlarm(next);
       return { settings: next };
     }
 
@@ -621,6 +739,7 @@ async function handleMessage(message, sender) {
       ]);
       await syncAllRulesWithChrome(next, subs);
       await configureBadge(next);
+      await syncSubscriptionAlarm(next);
       return { settings: next };
     }
 
@@ -677,26 +796,10 @@ async function handleMessage(message, sender) {
     }
 
     case 'REFRESH_SUBSCRIPTION': {
-      const [subs, settings] = await Promise.all([getSubscriptions(), getSettings()]);
-      const nextSubs = await Promise.all(subs.map(async (sub) => {
-        if (message.id && sub.id !== message.id) return sub;
-        try {
-          const text = await fetchSubscriptionText(sub.url);
-          const compiled = compileCustomFilterList(text);
-          return {
-            ...sub,
-            lastUpdated: new Date().toISOString(),
-            error: null,
-            networkRules: compiled.networkRules,
-            cosmeticGeneric: compiled.cosmeticGeneric,
-            cosmeticDomains: compiled.cosmeticDomains,
-          };
-        } catch (err) {
-          return { ...sub, error: err?.message ?? 'Refresh failed' };
-        }
-      }));
-      const saved = await saveSubscriptions(nextSubs);
-      await syncAllRulesWithChrome(settings, saved);
+      await refreshEnabledSubscriptions(message.id || null);
+      if (!message.id) {
+        await chrome.storage.local.set({ [AUTO_UPDATE_KEY]: new Date().toISOString() });
+      }
       return buildOptionsPayload();
     }
 
@@ -767,6 +870,7 @@ async function handleMessage(message, sender) {
 
       await syncAllRulesWithChrome(nextSettings, nextSubs);
       await configureBadge(nextSettings);
+      await syncSubscriptionAlarm(nextSettings);
       return buildOptionsPayload();
     }
 
@@ -777,6 +881,7 @@ async function handleMessage(message, sender) {
       ]);
       await syncAllRulesWithChrome(nextSettings, nextSubs);
       await configureBadge(nextSettings);
+      await syncSubscriptionAlarm(nextSettings);
       return buildOptionsPayload();
     }
 

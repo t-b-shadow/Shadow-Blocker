@@ -796,6 +796,45 @@ textarea:focus {
   align-items: center;
 }
 
+.head-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.compact-toggle {
+  margin-bottom: 12px;
+}
+
+.policy-row-main {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.policy-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.policy-tag {
+  background: rgba(99, 102, 241, 0.16);
+  border: 1px solid rgba(129, 140, 248, 0.45);
+  color: #c7d2fe;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.policy-tag.is-strict {
+  background: rgba(244, 63, 94, 0.16);
+  border-color: rgba(251, 113, 133, 0.45);
+  color: #fecdd3;
+}
+
 @media (max-width: 860px) {
   .shell {
     grid-template-columns: 1fr;

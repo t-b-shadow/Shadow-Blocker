@@ -2,22 +2,39 @@ export const STATIC_RULESET_IDS = ['ads', 'privacy', 'annoyances', 'security', '
 
 export const RULE_PRIORITY = {
   ALLOWLIST: 10000000,
+  SITE_POLICY: 4000000,
   USER_BLOCK: 3000000,
   REDIRECT: 2000000,
   TRACKING_PARAM: 1500000,
+  HEADER_HARDENING: 1400000,
   SUBSCRIPTION: 500000,
 };
 
 export const DYNAMIC_ID_BASE = {
   TRACKING_STRIPPER: 1,
+  HEADER_TRACKING: 2,
+  HEADER_REFERER: 3,
   ALLOWLIST_MAIN: 100,
   ALLOWLIST_INITIATOR: 5000,
+  SITE_POLICY: 9000,
   USER_BLOCK: 10000,
   SUBSCRIPTION: 20000,
 };
 
+export const SITE_POLICY_KEYS = [
+  'noCosmetic',
+  'noPopups',
+  'block3pScripts',
+  'block3pFrames',
+  'blockRemoteFonts',
+];
+
 export const DEFAULT_FEATURES = {
   stripTrackingParams: true,
+  stripTrackingHeaders: true,
+  stripThirdPartyReferer: false,
+  unwrapBounceLinks: true,
+  autoUpdateSubscriptions: true,
   youtubeShield: true,
   youtubeAutoSkip: true,
   unlockCookieScroll: true,
@@ -39,6 +56,7 @@ export const DEFAULT_SETTINGS = {
   },
   features: { ...DEFAULT_FEATURES },
   allowlistedDomains: [],
+  sitePolicies: {},
   customNetworkRules: [],
   customCosmeticRules: {},
 };
@@ -122,6 +140,27 @@ export function isDomainInList(hostname, domainList) {
   return getDomainHierarchy(hostname).some((candidate) => set.has(candidate));
 }
 
+export function getSitePolicy(hostname, sitePolicies) {
+  const merged = {
+    noCosmetic: false,
+    noPopups: false,
+    block3pScripts: false,
+    block3pFrames: false,
+    blockRemoteFonts: false,
+  };
+  if (!hostname || !sitePolicies || typeof sitePolicies !== 'object') {
+    return merged;
+  }
+  for (const candidate of getDomainHierarchy(hostname)) {
+    const entry = sitePolicies[candidate];
+    if (!entry || typeof entry !== 'object') continue;
+    for (const key of SITE_POLICY_KEYS) {
+      if (entry[key] === true) merged[key] = true;
+    }
+  }
+  return merged;
+}
+
 export function sanitizeSettings(raw) {
   const input = raw && typeof raw === 'object' ? raw : {};
   const enabledRulesets = {
@@ -133,6 +172,10 @@ export function sanitizeSettings(raw) {
 
   const features = {
     stripTrackingParams: input.features?.stripTrackingParams !== false,
+    stripTrackingHeaders: input.features?.stripTrackingHeaders !== false,
+    stripThirdPartyReferer: input.features?.stripThirdPartyReferer === true,
+    unwrapBounceLinks: input.features?.unwrapBounceLinks !== false,
+    autoUpdateSubscriptions: input.features?.autoUpdateSubscriptions !== false,
     youtubeShield: input.features?.youtubeShield !== false,
     youtubeAutoSkip: input.features?.youtubeAutoSkip !== false,
     unlockCookieScroll: input.features?.unlockCookieScroll !== false,
@@ -149,6 +192,21 @@ export function sanitizeSettings(raw) {
       .map(normalizeDomain)
       .filter(Boolean),
   )];
+
+  const sitePolicies = {};
+  if (input.sitePolicies && typeof input.sitePolicies === 'object') {
+    for (const [rawHost, rawPol] of Object.entries(input.sitePolicies)) {
+      const host = normalizeDomain(rawHost);
+      if (!host || !rawPol || typeof rawPol !== 'object') continue;
+      const cleanedPol = {};
+      for (const key of SITE_POLICY_KEYS) {
+        if (rawPol[key] === true) cleanedPol[key] = true;
+      }
+      if (Object.keys(cleanedPol).length > 0) {
+        sitePolicies[host] = cleanedPol;
+      }
+    }
+  }
 
   const customNetworkRules = [...new Set(
     (Array.isArray(input.customNetworkRules) ? input.customNetworkRules : [])
@@ -175,6 +233,7 @@ export function sanitizeSettings(raw) {
     enabledRulesets,
     features,
     allowlistedDomains,
+    sitePolicies,
     customNetworkRules,
     customCosmeticRules,
   };

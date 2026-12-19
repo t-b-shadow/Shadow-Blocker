@@ -15,7 +15,8 @@
     "declarativeNetRequestFeedback",
     "storage",
     "activeTab",
-    "scripting"
+    "scripting",
+    "alarms"
   ],
   "host_permissions": [
     "<all_urls>"
@@ -41,7 +42,8 @@
         "<all_urls>"
       ],
       "js": [
-        "src/content/cosmetic.js"
+        "src/content/cosmetic.js",
+        "src/content/link-unwrapper.js"
       ],
       "run_at": "document_start",
       "all_frames": true

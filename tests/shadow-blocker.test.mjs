@@ -314,15 +314,17 @@ test('parseCustomNetworkRule & buildDynamicRules prioritize allowlists and user 
   ]);
 
   const dynamic = buildDynamicRules(settings, subs);
-  assert.equal(dynamic.length, 7); // 1 tracking stripper + 2 allowlist + 1 custom + 3 sub
+  assert.equal(dynamic.length, 8); // 1 query stripper + 1 header stripper + 2 allowlist + 1 custom + 3 sub
   assert.equal(dynamic[0].id, 1);
   assert.deepEqual(dynamic[0].action.redirect.transform.queryTransform.removeParams, TRACKING_QUERY_PARAMS);
   assert.deepEqual(dynamic[0].condition.excludedRequestDomains, ['site.example']);
-  assert.equal(dynamic[1].action.type, 'allowAllRequests');
-  assert.equal(dynamic[1].priority, 10000000);
-  assert.equal(dynamic[3].action.type, 'block');
-  assert.equal(dynamic[3].priority, 3000000);
-  assert.equal(dynamic[4].id, 20000);
+  assert.equal(dynamic[1].id, 2);
+  assert.equal(dynamic[1].action.type, 'modifyHeaders');
+  assert.equal(dynamic[2].action.type, 'allowAllRequests');
+  assert.equal(dynamic[2].priority, 10000000);
+  assert.equal(dynamic[4].action.type, 'block');
+  assert.equal(dynamic[4].priority, 3000000);
+  assert.equal(dynamic[5].id, 20000);
 
   const ids = new Set(dynamic.map((r) => r.id));
   assert.equal(ids.size, dynamic.length, 'Dynamic rule IDs must never collide');
@@ -561,4 +563,170 @@ test('Batch 2: scriptlets bundle compiles cleanly, runs domain scriptlets, and h
   mockWin2.window = mockWin2;
   vm.runInNewContext(customBundle.bundleSource, mockWin2);
   assert.equal(mockWin2.blockedFlag, undefined);
+});
+
+test('Batch 3: per-site policies, DNR modifyHeaders hardening, and bounce-link unwrapper', async () => {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const storage = await import('../src/background/storage.js');
+  const dynamicRules = await import('../src/background/dynamic-rules.js');
+  const cosmeticResolver = await import('../src/background/cosmetic-resolver.js');
+
+  const sanitized = storage.sanitizeSettings({
+    features: {
+      stripTrackingHeaders: true,
+      stripThirdPartyReferer: true,
+      unwrapBounceLinks: true,
+      autoUpdateSubscriptions: false,
+    },
+    sitePolicies: {
+      'Example.COM': {
+        noCosmetic: true,
+        noPopups: true,
+        block3pScripts: true,
+        block3pFrames: true,
+        blockRemoteFonts: true,
+        ignoredUnknownFlag: true,
+      },
+    },
+  });
+
+  const sitePolicy = storage.getSitePolicy('example.com', sanitized.sitePolicies);
+  assert.equal(sitePolicy.noCosmetic, true);
+  assert.equal(sitePolicy.noPopups, true);
+  assert.equal(sitePolicy.block3pScripts, true);
+  assert.equal(sitePolicy.block3pFrames, true);
+  assert.equal(sitePolicy.blockRemoteFonts, true);
+  assert.equal(sanitized.features.autoUpdateSubscriptions, false);
+  assert.equal(sanitized.features.stripThirdPartyReferer, true);
+
+  const builtRules = dynamicRules.buildDynamicRules(sanitized, []);
+  const headerTrackingRule = builtRules.find((r) => r.id === storage.DYNAMIC_ID_BASE.HEADER_TRACKING);
+  const headerRefererRule = builtRules.find((r) => r.id === storage.DYNAMIC_ID_BASE.HEADER_REFERER);
+  assert.ok(headerTrackingRule);
+  assert.equal(headerTrackingRule.action.type, 'modifyHeaders');
+  assert.ok(headerRefererRule);
+  assert.equal(headerRefererRule.action.type, 'modifyHeaders');
+  assert.equal(headerRefererRule.condition.domainType, 'thirdParty');
+
+  const policyRules = builtRules.filter(
+    (r) => r.id >= storage.DYNAMIC_ID_BASE.SITE_POLICY && r.id < storage.DYNAMIC_ID_BASE.USER_BLOCK,
+  );
+  assert.ok(policyRules.length >= 1);
+  const blockedTypes = new Set(policyRules.flatMap((r) => r.condition.resourceTypes || []));
+  assert.equal(blockedTypes.has('script'), true);
+  assert.equal(blockedTypes.has('sub_frame'), true);
+  assert.equal(blockedTypes.has('font'), true);
+
+  const offHeaderSettings = storage.sanitizeSettings({
+    features: {
+      stripTrackingHeaders: false,
+      stripThirdPartyReferer: false,
+      stripTrackingParams: false,
+    },
+  });
+  const offRules = dynamicRules.buildDynamicRules(offHeaderSettings, []);
+  assert.equal(offRules.some((r) => r.action.type === 'modifyHeaders'), false);
+
+  const cosmeticRes = cosmeticResolver.resolveCosmeticSelectorsForHost(
+    'example.com',
+    {
+      domains: { 'example.com': { ads: ['.ad-box'], annoyances: ['.cookie-banner'] } },
+      conditionalGeneric: { ads: [{ selector: '.generic-ad', excludedDomains: [] }], annoyances: [] },
+    },
+    sanitized,
+    [],
+  );
+  assert.equal(cosmeticRes.active, true);
+  assert.equal(cosmeticRes.popupBlocker, false);
+  assert.equal(cosmeticRes.unwrapBounceLinks, true);
+  assert.deepEqual(cosmeticRes.selectors, []);
+
+  const proceduralRes = cosmeticResolver.resolveProceduralRulesForHost(
+    'example.com',
+    { generic: [{ raw: '##div:has-text(Ad)' }], domains: { 'example.com': [{ raw: 'example.com##.promo' }] } },
+    sanitized,
+  );
+  assert.equal(proceduralRes.active, false);
+  assert.deepEqual(proceduralRes.rules, []);
+
+  // Execute classic content script link-unwrapper.js in vm
+  const unwrapperSource = fs.readFileSync(
+    path.resolve('src/content/link-unwrapper.js'),
+    'utf8',
+  );
+
+  function makeAnchor(initialHref, extraAttrs = {}) {
+    const attrs = new Map([['href', initialHref], ...Object.entries(extraAttrs)]);
+    return {
+      tagName: 'A',
+      get href() {
+        return attrs.get('href') || '';
+      },
+      set href(val) {
+        attrs.set('href', val);
+      },
+      hasAttribute(name) {
+        return attrs.has(name);
+      },
+      getAttribute(name) {
+        return attrs.has(name) ? attrs.get(name) : null;
+      },
+      setAttribute(name, val) {
+        attrs.set(name, String(val));
+      },
+      removeAttribute(name) {
+        attrs.delete(name);
+      },
+      closest(sel) {
+        return sel.includes('a') ? this : null;
+      },
+    };
+  }
+
+  const googleAnchor = makeAnchor(
+    'https://www.google.com/url?q=https%3A%2F%2Ftarget.example%2Farticle%3Fid%3D7&sa=U',
+    { ping: 'https://www.google.com/ping', 'data-saferedirecturl': 'https://www.google.com/url?q=https://target.example/article' },
+  );
+  const fbAnchor = makeAnchor('https://l.facebook.com/l.php?u=https%3A%2F%2Fsocial.example%2Fstory');
+
+  const docListeners = new Map();
+  const winListeners = new Map();
+  const mockDoc = {
+    documentElement: {},
+    querySelectorAll() {
+      return [googleAnchor, fbAnchor];
+    },
+    addEventListener(type, fn) {
+      if (!docListeners.has(type)) docListeners.set(type, []);
+      docListeners.get(type).push(fn);
+    },
+  };
+  const mockWin = {
+    URL,
+    document: mockDoc,
+    location: { protocol: 'https:', hostname: 'www.google.com', href: 'https://www.google.com/search?q=test' },
+    addEventListener(type, fn) {
+      if (!winListeners.has(type)) winListeners.set(type, []);
+      winListeners.get(type).push(fn);
+    },
+  };
+  mockWin.window = mockWin;
+
+  vm.runInNewContext(unwrapperSource, mockWin);
+  for (const fn of winListeners.get('__shadowBlockerPageConfig') || []) {
+    fn({ detail: { active: true, unwrapBounceLinks: true } });
+  }
+  for (const anchor of [googleAnchor, fbAnchor]) {
+    for (const evtName of ['pointerdown', 'click']) {
+      for (const fn of docListeners.get(evtName) || []) {
+        fn({ target: anchor });
+      }
+    }
+  }
+
+  assert.equal(googleAnchor.getAttribute('href'), 'https://target.example/article?id=7');
+  assert.equal(googleAnchor.hasAttribute('ping'), false);
+  assert.equal(googleAnchor.hasAttribute('data-saferedirecturl'), false);
+  assert.equal(fbAnchor.getAttribute('href'), 'https://social.example/story');
 });

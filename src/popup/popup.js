@@ -18,6 +18,7 @@ const logListEl = document.getElementById('log-list');
 const loggerBtn = document.getElementById('logger-btn');
 const optionsBtn = document.getElementById('options-btn');
 const rulesetToggles = [...document.querySelectorAll('input[data-ruleset]')];
+const policyButtons = [...document.querySelectorAll('.policy-pill[data-policy]')];
 
 let currentState = null;
 
@@ -64,7 +65,7 @@ function renderMatchedLogs(matches) {
 
 function renderState(state) {
   currentState = state;
-  const { settings, activeTab, siteAllowlisted, blockedCount, recentMatches, meta } = state;
+  const { settings, activeTab, siteAllowlisted, blockedCount, recentMatches, meta, sitePolicy } = state;
 
   globalToggle.checked = settings.enabledGlobal;
 
@@ -85,6 +86,15 @@ function renderState(state) {
   siteToggleBtn.disabled = !isWebPage || !settings.enabledGlobal;
   zapperBtn.disabled = !isWebPage;
   pickerBtn.disabled = !isWebPage || !settings.enabledGlobal || siteAllowlisted;
+
+  const policyDisabled = !isWebPage || !settings.enabledGlobal || siteAllowlisted;
+  for (const btn of policyButtons) {
+    const key = btn.dataset.policy;
+    const isActive = Boolean(sitePolicy?.[key]);
+    btn.disabled = policyDisabled;
+    btn.classList.toggle('is-active', isActive);
+    btn.setAttribute('aria-pressed', String(isActive));
+  }
 
   if (!isWebPage) {
     siteToggleBtn.textContent = 'Unavailable';
@@ -168,6 +178,27 @@ pickerBtn.addEventListener('click', async () => {
 loggerBtn.addEventListener('click', () => {
   chrome.tabs.create({ url: chrome.runtime.getURL('src/logger/logger.html') });
 });
+
+for (const btn of policyButtons) {
+  btn.addEventListener('click', async () => {
+    const hostname = currentState?.activeTab?.hostname;
+    const policyKey = btn.dataset.policy;
+    if (!hostname || !policyKey) return;
+    btn.disabled = true;
+    try {
+      const res = await chrome.runtime.sendMessage({
+        type: 'TOGGLE_SITE_POLICY',
+        hostname,
+        policyKey,
+      });
+      if (res?.ok) {
+        reloadBanner.hidden = false;
+      }
+    } finally {
+      await refresh();
+    }
+  });
+}
 
 optionsBtn.addEventListener('click', () => {
   chrome.runtime.openOptionsPage();

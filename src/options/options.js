@@ -542,14 +542,95 @@ function renderQuotas(meta, quotas) {
   );
 }
 
+const lastAutoUpdateEl = document.getElementById('last-auto-update');
+const sitePoliciesList = document.getElementById('site-policies-list');
+
+const SITE_POLICY_LABELS = {
+  noCosmetic: 'No Cosmetic',
+  noPopups: 'Allow Popups',
+  block3pScripts: 'Block 3p Scripts',
+  block3pFrames: 'Block 3p Frames',
+  blockRemoteFonts: 'Block Fonts',
+};
+
+function renderSitePolicies(sitePolicies) {
+  if (!sitePoliciesList) return;
+  sitePoliciesList.textContent = '';
+
+  const entries = Object.entries(sitePolicies || {})
+    .map(([host, policy]) => ({
+      host,
+      activeKeys: Object.keys(SITE_POLICY_LABELS).filter((key) => Boolean(policy?.[key])),
+    }))
+    .filter((entry) => entry.activeKeys.length > 0)
+    .sort((a, b) => a.host.localeCompare(b.host));
+
+  if (entries.length === 0) {
+    const empty = document.createElement('p');
+    empty.className = 'muted';
+    empty.textContent = 'No per-site overrides configured. Use Site Mode Switches in the popup on any site.';
+    sitePoliciesList.appendChild(empty);
+    return;
+  }
+
+  for (const { host, activeKeys } of entries) {
+    const row = document.createElement('div');
+    row.className = 'item-row';
+
+    const main = document.createElement('div');
+    main.className = 'policy-row-main';
+
+    const hostEl = document.createElement('span');
+    hostEl.className = 'mono';
+    hostEl.textContent = host;
+
+    const tags = document.createElement('div');
+    tags.className = 'policy-tags';
+    for (const key of activeKeys) {
+      const tag = document.createElement('span');
+      tag.className = key.startsWith('block') ? 'policy-tag is-strict' : 'policy-tag';
+      tag.textContent = SITE_POLICY_LABELS[key];
+      tags.appendChild(tag);
+    }
+
+    main.append(hostEl, tags);
+
+    const clearBtn = document.createElement('button');
+    clearBtn.className = 'btn btn-danger';
+    clearBtn.textContent = 'Clear';
+    clearBtn.addEventListener('click', async () => {
+      try {
+        await sendMessage({ type: 'CLEAR_SITE_POLICY', hostname: host });
+        flashToast(`Cleared overrides for ${host}`);
+        await loadOptions();
+      } catch (err) {
+        flashToast(err.message, true);
+      }
+    });
+
+    row.append(main, clearBtn);
+    sitePoliciesList.appendChild(row);
+  }
+}
+
 function applyPayload(data) {
   currentState = data;
   renderOverview(data);
   renderListsTab(data);
+  if (lastAutoUpdateEl) {
+    if (data.lastAutoUpdateAt) {
+      lastAutoUpdateEl.textContent = `Auto-updated: ${formatDateDDMMYY(data.lastAutoUpdateAt)} ${new Date(data.lastAutoUpdateAt).toLocaleTimeString()}`;
+    } else if (data.settings?.features?.autoUpdateSubscriptions === false) {
+      lastAutoUpdateEl.textContent = 'Auto-update: Off';
+    } else {
+      lastAutoUpdateEl.textContent = 'Auto-update: Scheduled (24h)';
+    }
+  }
   renderAllowlist(data.settings.allowlistedDomains);
   customNetworkText.value = data.settings.customNetworkRules.join('\n');
   updateNetworkValidationSummary();
   renderCosmeticRules(data.settings.customCosmeticRules);
+  renderSitePolicies(data.settings.sitePolicies);
   renderQuotas(data.meta, data.quotas);
 }
 

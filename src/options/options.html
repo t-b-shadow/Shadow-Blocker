@@ -259,6 +259,36 @@
                   <span class="slider"></span>
                 </label>
               </div>
+              <div class="toggle-row">
+                <div>
+                  <div class="toggle-title">Strip Tracking Headers</div>
+                  <div class="toggle-desc">Removes <code>x-client-data</code> and <code>attribution-reporting</code> headers via DNR <code>modifyHeaders</code></div>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" data-feature="stripTrackingHeaders" />
+                  <span class="slider"></span>
+                </label>
+              </div>
+              <div class="toggle-row">
+                <div>
+                  <div class="toggle-title">Strip Cross-Origin Referer (Strict)</div>
+                  <div class="toggle-desc">Strips outgoing <code>Referer</code> headers on third-party subrequests</div>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" data-feature="stripThirdPartyReferer" />
+                  <span class="slider"></span>
+                </label>
+              </div>
+              <div class="toggle-row">
+                <div>
+                  <div class="toggle-title">Unwrap Bounce &amp; Redirect Links</div>
+                  <div class="toggle-desc">Strips <code>&lt;a ping&gt;</code> and bypasses Google, Facebook, Reddit, YouTube &amp; Outlook click wrappers</div>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" data-feature="unwrapBounceLinks" />
+                  <span class="slider"></span>
+                </label>
+              </div>
             </div>
           </div>
         </div>
@@ -296,7 +326,21 @@
               <h2>Custom Filter List Subscriptions</h2>
               <p class="muted">Subscribe to external Adblock <code>.txt</code> or hosts-format URLs compiled dynamically in Chrome.</p>
             </div>
-            <button id="refresh-all-subs-btn" class="btn btn-secondary">Update All Lists</button>
+            <div class="head-actions">
+              <span id="last-auto-update" class="badge-muted">Auto-update: —</span>
+              <button id="refresh-all-subs-btn" class="btn btn-secondary">Update All Lists</button>
+            </div>
+          </div>
+
+          <div class="toggle-row compact-toggle">
+            <div>
+              <div class="toggle-title">Auto-Update Subscriptions Every 24h</div>
+              <div class="toggle-desc">Refreshes enabled external lists automatically in the background via Chrome alarms</div>
+            </div>
+            <label class="switch">
+              <input type="checkbox" data-feature="autoUpdateSubscriptions" />
+              <span class="slider"></span>
+            </label>
           </div>
 
           <div class="sub-form">
@@ -367,6 +411,16 @@
           </div>
 
           <div id="cosmetic-list" class="cosmetic-list"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2>Per-Site Mode Overrides</h2>
+              <p class="muted">Granular shields toggled per domain from the popup (No Cosmetic, Allow Popups, 3p Scripts/Frames, Fonts).</p>
+            </div>
+          </div>
+          <div id="site-policies-list" class="cosmetic-list"></div>
         </div>
       </section>
 

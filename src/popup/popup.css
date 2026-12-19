@@ -360,3 +360,62 @@ h1 {
   font-size: 11px;
   color: #94a3b8;
 }
+
+.site-policies-card {
+  background: #1e293b;
+  border: 1px solid #334155;
+  border-radius: 10px;
+  padding: 9px 10px;
+}
+
+.site-policies-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 7px;
+}
+
+.site-policies-hint {
+  font-size: 10.5px;
+  color: #94a3b8;
+}
+
+.policy-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.policy-pill {
+  border: 1px solid #334155;
+  background: #0f172a;
+  color: #cbd5e1;
+  border-radius: 999px;
+  padding: 4px 9px;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.policy-pill:hover:not(:disabled) {
+  border-color: #6366f1;
+  color: #f8fafc;
+}
+
+.policy-pill.is-active {
+  background: rgba(99, 102, 241, 0.24);
+  border-color: #818cf8;
+  color: #c7d2fe;
+}
+
+.policy-pill[data-policy^="block"].is-active {
+  background: rgba(244, 63, 94, 0.2);
+  border-color: #fb7185;
+  color: #fecdd3;
+}
+
+.policy-pill:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}

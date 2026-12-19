@@ -95,6 +95,7 @@
             popupBlocker: response.popupBlocker !== false,
             blockNotifications: response.blockNotifications !== false,
             distractionControl: response.distractionControl !== false,
+            unwrapBounceLinks: response.unwrapBounceLinks !== false,
           },
         }),
       );
