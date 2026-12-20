@@ -1,6 +1,7 @@
 export const PLATFORM_ID = 'firefox';
 export const PLATFORM_LABEL = 'Mozilla Firefox';
 export const DEFAULT_MAX_DYNAMIC_RULES = 5000;
+export const UNSUPPORTED_DNR_RESOURCE_TYPES = ['webtransport', 'webbundle'];
 
 async function callPrivacyCompat(ext, targetObj, method, arg) {
   const fn = targetObj?.[method];
@@ -48,6 +49,7 @@ export function detectCapabilities(ext = globalThis.browser ?? globalThis.chrome
     storageSession: Boolean(ext?.storage?.session),
     maxDynamicRulesDefault: dnr?.MAX_NUMBER_OF_DYNAMIC_RULES ?? DEFAULT_MAX_DYNAMIC_RULES,
     guaranteedStaticRulesDefault: dnr?.GUARANTEED_MINIMUM_STATIC_RULES ?? 30000,
+    unsupportedDnrResourceTypes: UNSUPPORTED_DNR_RESOURCE_TYPES,
     jsSiteBlockingNote: 'Per-site JavaScript toggle is Chrome-only and not supported in Firefox MV3.',
     dnrFeedbackNote: 'Real-time DNR network rule logging and match-testing are Chrome-only APIs; popup/popunder blocking and DOM cosmetic auditing remain active.',
   };
@@ -96,4 +98,8 @@ export async function getMatchedRulesCountForTab(ext, tabId) {
   } catch {
     return null;
   }
+}
+
+export function registerDnrDebugListener() {
+  return false;
 }

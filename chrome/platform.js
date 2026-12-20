@@ -1,6 +1,7 @@
 export const PLATFORM_ID = 'chrome';
 export const PLATFORM_LABEL = 'Google Chrome';
 export const DEFAULT_MAX_DYNAMIC_RULES = 30000;
+export const UNSUPPORTED_DNR_RESOURCE_TYPES = [];
 
 async function callCompat(ext, targetObj, method, ...args) {
   const fn = targetObj?.[method];
@@ -40,6 +41,7 @@ export function detectCapabilities(ext = globalThis.chrome) {
     storageSession: Boolean(ext?.storage?.session),
     maxDynamicRulesDefault: dnr?.MAX_NUMBER_OF_DYNAMIC_RULES ?? DEFAULT_MAX_DYNAMIC_RULES,
     guaranteedStaticRulesDefault: dnr?.GUARANTEED_MINIMUM_STATIC_RULES ?? 30000,
+    unsupportedDnrResourceTypes: UNSUPPORTED_DNR_RESOURCE_TYPES,
     jsSiteBlockingNote: ext?.contentSettings?.javascript
       ? ''
       : 'Per-site JavaScript blocking requires contentSettings permission.',
@@ -101,4 +103,11 @@ export async function getMatchedRulesCountForTab(ext, tabId) {
   if (typeof fn !== 'function') return null;
   const res = await fn.call(ext.declarativeNetRequest, { tabId });
   return Array.isArray(res?.rulesMatchedInfo) ? res.rulesMatchedInfo.length : 0;
+}
+
+export function registerDnrDebugListener(ext, listener) {
+  const api = ext?.declarativeNetRequest?.onRuleMatchedDebug;
+  if (!api || typeof api.addListener !== 'function') return false;
+  api.addListener(listener);
+  return true;
 }

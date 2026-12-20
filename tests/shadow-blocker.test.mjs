@@ -1168,4 +1168,18 @@ test('Cross-browser architecture: Chrome dev/cws & Firefox manifests, platform a
   assert.equal(capped.length, 2);
   assert.equal(capped[0].id, 100);
   assert.equal(capped[1].id, 10001);
+
+  // 4. Firefox MV3 incompatible DNR resourceTypes (webtransport/webbundle) stripped without dropping rules
+  const storageMod = await import('../src/background/storage.js');
+  const ffDynamic = dynamicRules.buildDynamicRules(
+    storageMod.sanitizeSettings({ allowlistedDomains: ['safe.example'] }),
+    [],
+    null,
+    { unsupportedResourceTypes: firefoxPlatform.UNSUPPORTED_DNR_RESOURCE_TYPES },
+  );
+  const initAllowRule = ffDynamic.find((r) => r.id === storageMod.DYNAMIC_ID_BASE.ALLOWLIST_INITIATOR);
+  assert.ok(initAllowRule);
+  assert.equal(initAllowRule.condition.resourceTypes.includes('webtransport'), false);
+  assert.equal(initAllowRule.condition.resourceTypes.includes('webbundle'), false);
+  assert.equal(initAllowRule.condition.resourceTypes.includes('script'), true);
 });

@@ -6,6 +6,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ---
 
+## [1.1.1] - 2026-12-20
+
+Firefox MV3 & AMO validation fixes on top of `v1.1.0`.
+
+### Fixed
+- **Firefox DNR ResourceType Compatibility (`webtransport` / `webbundle`):**
+  - Added `UNSUPPORTED_DNR_RESOURCE_TYPES` (`['webtransport', 'webbundle']` on Firefox, `[]` on Chrome) and shared `sanitizeDnrRulesForPlatform()` in `src/background/filter-utils.js`.
+  - Automatically stripped Chrome-only `webtransport` and `webbundle` types from `dist/firefox/rulesets/*.json`, runtime dynamic rules (`dynamic-rules.js`), and session allowlist rules (`syncSessionAllowlistRules` / **Pause once**) without removing matching rules or modifying Chrome builds.
+- **AMO `FILE_TOO_LARGE` Ruleset Sharding (`build/pack-dist.mjs`):**
+  - Automatically splits compiled Firefox static rulesets exceeding `4 MB` (`ads`, `privacy`, `security`) into `<= 4 MB` shards (`ads_2`, `privacy_2`, `security_2`, `security_3`, keeping `<= 10` total enabled rulesets) so `web-ext lint` passes with zero `FILE_TOO_LARGE` errors.
+  - Updated `syncEnabledStaticRulesets()` and `recordMatchForStats()` so shard IDs toggle and aggregate stats seamlessly under their parent category.
+- **AMO Manifest & API Linter Cleanups:**
+  - Set `gecko.strict_min_version` to `"140.0"` and `gecko_android.strict_min_version` to `"142.0"` in `firefox/manifest.json` matching Firefox's `data_collection_permissions` schema.
+  - Moved `chrome.declarativeNetRequest.onRuleMatchedDebug` strictly into `chrome/platform.js` (`registerDnrDebugListener`), clearing `UNSUPPORTED_API` linter warnings in Firefox.
+
+---
+
 ## [1.1.0] - 2026-12-20
 
 Cross-browser refactor supporting both **Google Chrome MV3** and **Mozilla Firefox MV3** (`>= 128`) from a shared codebase (`root` + `chrome/` + `firefox/`).

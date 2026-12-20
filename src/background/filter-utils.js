@@ -20,6 +20,42 @@ export const ALL_RESOURCE_TYPES = [
 
 export const SUBRESOURCE_TYPES = ALL_RESOURCE_TYPES.filter((t) => t !== 'main_frame');
 
+/**
+ * Strips browser-unsupported resourceTypes (e.g. Chromium-only `webtransport` / `webbundle`
+ * in Firefox MV3) from DNR rule arrays while keeping matching rules intact.
+ */
+export function sanitizeDnrRulesForPlatform(rules, unsupportedTypes = []) {
+  if (!Array.isArray(rules)) return [];
+  const skip = new Set(unsupportedTypes || []);
+  if (skip.size === 0) return rules;
+
+  const out = [];
+  for (const rule of rules) {
+    const cond = rule?.condition;
+    if (!cond || (!Array.isArray(cond.resourceTypes) && !Array.isArray(cond.excludedResourceTypes))) {
+      out.push(rule);
+      continue;
+    }
+
+    const nextCond = { ...cond };
+    if (Array.isArray(cond.resourceTypes)) {
+      const filtered = cond.resourceTypes.filter((t) => !skip.has(t));
+      if (filtered.length === 0) continue;
+      nextCond.resourceTypes = filtered;
+    }
+    if (Array.isArray(cond.excludedResourceTypes)) {
+      const filteredEx = cond.excludedResourceTypes.filter((t) => !skip.has(t));
+      if (filteredEx.length > 0) {
+        nextCond.excludedResourceTypes = filteredEx;
+      } else {
+        delete nextCond.excludedResourceTypes;
+      }
+    }
+    out.push({ ...rule, condition: nextCond });
+  }
+  return out;
+}
+
 export const DNR_TYPE_MAP = {
   script: 'script',
   image: 'image',

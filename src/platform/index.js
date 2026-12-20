@@ -35,3 +35,7 @@ export async function testUrlMatchOutcome(params, ext = getExt()) {
 export async function getMatchedRulesCountForTab(tabId, ext = getExt()) {
   return target.getMatchedRulesCountForTab(ext, tabId);
 }
+
+export function registerDnrDebugListener(listener, ext = getExt()) {
+  return target.registerDnrDebugListener(ext, listener);
+}

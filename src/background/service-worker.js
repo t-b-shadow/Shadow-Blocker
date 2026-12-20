@@ -26,7 +26,7 @@ import {
   resolveProceduralRulesForHost,
 } from './cosmetic-resolver.js';
 import { compileCustomFilterList } from './custom-list-compiler.js';
-import { ALL_RESOURCE_TYPES } from './filter-utils.js';
+import { ALL_RESOURCE_TYPES, sanitizeDnrRulesForPlatform } from './filter-utils.js';
 import {
   getChromeSyncMeta,
   pullFromChromeSync,
@@ -44,6 +44,7 @@ import {
   getCapabilities,
   getExt,
   getMatchedRulesCountForTab,
+  registerDnrDebugListener,
   syncExtensionActionOptions,
   testUrlMatchOutcome,
 } from '../platform/index.js';
@@ -104,8 +105,9 @@ async function flushStats() {
 
 function recordMatchForStats(rulesetId, rawUrl) {
   pendingStatsTotal += 1;
-  const bucket = ['ads', 'privacy', 'annoyances', 'security', 'redirects', 'popups'].includes(rulesetId)
-    ? rulesetId
+  const baseRuleset = typeof rulesetId === 'string' ? rulesetId.split('_')[0] : '';
+  const bucket = ['ads', 'privacy', 'annoyances', 'security', 'redirects', 'popups'].includes(baseRuleset)
+    ? baseRuleset
     : 'dynamic';
   pendingRulesetDeltas[bucket] += 1;
 
@@ -308,9 +310,12 @@ async function syncSessionAllowlistRules(enabledDomains) {
     );
   });
 
+  const caps = getCapabilities();
+  const sanitizedAddRules = sanitizeDnrRulesForPlatform(addRules, caps.unsupportedDnrResourceTypes);
+
   await chrome.declarativeNetRequest.updateSessionRules({
     removeRuleIds,
-    addRules,
+    addRules: sanitizedAddRules,
   });
 }
 
@@ -471,59 +476,58 @@ function pushGlobalLog(rawEntry) {
   }
 }
 
-if (chrome.declarativeNetRequest?.onRuleMatchedDebug) {
-  chrome.declarativeNetRequest.onRuleMatchedDebug.addListener((info) => {
-    const rulesetId = info.rule?.rulesetId || 'dynamic';
-    if (info.request?.url) {
-      recordMatchForStats(rulesetId, info.request.url);
-    }
+registerDnrDebugListener((info) => {
+  const rawRulesetId = info.rule?.rulesetId || 'dynamic';
+  const rulesetId = typeof rawRulesetId === 'string' ? rawRulesetId.split('_')[0] : 'dynamic';
+  if (info.request?.url) {
+    recordMatchForStats(rulesetId, info.request.url);
+  }
 
-    const tabId = info.request?.tabId;
-    const url = info.request?.url || '';
-    const type = info.request?.type || 'request';
-    const requestHost = extractHostnameSafe(url);
-    const initiatorHost = info.request?.initiator ? extractHostnameSafe(info.request.initiator) : '';
+  const tabId = info.request?.tabId;
+  const url = info.request?.url || '';
+  const type = info.request?.type || 'request';
+  const requestHost = extractHostnameSafe(url);
+  const initiatorHost = info.request?.initiator ? extractHostnameSafe(info.request.initiator) : '';
 
-    if (typeof tabId === 'number' && tabId >= 0 && type === 'main_frame' && requestHost) {
-      tabHostMap.set(tabId, requestHost);
-    }
+  if (typeof tabId === 'number' && tabId >= 0 && type === 'main_frame' && requestHost) {
+    tabHostMap.set(tabId, requestHost);
+  }
 
-    pushGlobalLog({
-      timestamp: Date.now(),
-      tabId: typeof tabId === 'number' ? tabId : -1,
-      tabHost: (typeof tabId === 'number' ? tabHostMap.get(tabId) : '') || initiatorHost || 'background',
-      url,
-      requestHost,
-      type,
-      ruleId: info.rule.ruleId,
-      rulesetId,
-    });
-
-    if (typeof tabId !== 'number' || tabId < 0) return;
-
-    if (rulesetId === 'security' && type === 'main_frame' && url) {
-      lastSecurityBlockByTab.set(tabId, {
-        url,
-        hostname: requestHost,
-        ruleId: info.rule.ruleId,
-        timestamp: Date.now(),
-      });
-    }
-
-    const list = tabMatchedLogs.get(tabId) ?? [];
-    list.unshift({
-      timestamp: Date.now(),
-      url,
-      type,
-      ruleId: info.rule.ruleId,
-      rulesetId,
-    });
-    if (list.length > MAX_TAB_LOGS) {
-      list.length = MAX_TAB_LOGS;
-    }
-    tabMatchedLogs.set(tabId, list);
+  pushGlobalLog({
+    timestamp: Date.now(),
+    tabId: typeof tabId === 'number' ? tabId : -1,
+    tabHost: (typeof tabId === 'number' ? tabHostMap.get(tabId) : '') || initiatorHost || 'background',
+    url,
+    requestHost,
+    type,
+    ruleId: info.rule.ruleId,
+    rulesetId,
   });
-}
+
+  if (typeof tabId !== 'number' || tabId < 0) return;
+
+  if (rulesetId === 'security' && type === 'main_frame' && url) {
+    lastSecurityBlockByTab.set(tabId, {
+      url,
+      hostname: requestHost,
+      ruleId: info.rule.ruleId,
+      timestamp: Date.now(),
+    });
+  }
+
+  const list = tabMatchedLogs.get(tabId) ?? [];
+  list.unshift({
+    timestamp: Date.now(),
+    url,
+    type,
+    ruleId: info.rule.ruleId,
+    rulesetId,
+  });
+  if (list.length > MAX_TAB_LOGS) {
+    list.length = MAX_TAB_LOGS;
+  }
+  tabMatchedLogs.set(tabId, list);
+});
 
 chrome.runtime.onConnect.addListener((port) => {
   if (port.name !== 'shadow-logger') return;

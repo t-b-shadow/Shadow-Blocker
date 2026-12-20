@@ -8,6 +8,7 @@ import {
   ALL_RESOURCE_TYPES,
   SUBRESOURCE_TYPES,
   parseFilterModifiers,
+  sanitizeDnrRulesForPlatform,
 } from './filter-utils.js';
 import { getCapabilities, getExt } from '../platform/index.js';
 
@@ -460,10 +461,14 @@ export function buildDynamicRules(settings, subscriptions = [], quickFixes = nul
     if (subOffset >= maxSubRules) break;
   }
 
-  if (typeof options?.maxDynamicRules === 'number' && options.maxDynamicRules > 0) {
-    return capDynamicRules(rules, options.maxDynamicRules, options.maxRegexRules ?? 1000);
+  let finalRules = rules;
+  if (Array.isArray(options?.unsupportedResourceTypes) && options.unsupportedResourceTypes.length > 0) {
+    finalRules = sanitizeDnrRulesForPlatform(finalRules, options.unsupportedResourceTypes);
   }
-  return rules;
+  if (typeof options?.maxDynamicRules === 'number' && options.maxDynamicRules > 0) {
+    return capDynamicRules(finalRules, options.maxDynamicRules, options.maxRegexRules ?? 1000);
+  }
+  return finalRules;
 }
 
 /**
@@ -487,20 +492,31 @@ export async function syncEnabledStaticRulesets(settings) {
   const ext = getExt();
   if (!ext?.declarativeNetRequest?.updateEnabledRulesets) return;
 
-  const enableRulesetIds = [];
+  const activeCategories = new Set();
   if (settings.enabledGlobal) {
-    if (settings.enabledRulesets.ads) enableRulesetIds.push('ads');
-    if (settings.enabledRulesets.privacy) enableRulesetIds.push('privacy');
-    if (settings.enabledRulesets.annoyances) enableRulesetIds.push('annoyances');
-    if (settings.enabledRulesets.security) enableRulesetIds.push('security');
+    if (settings.enabledRulesets.ads) activeCategories.add('ads');
+    if (settings.enabledRulesets.privacy) activeCategories.add('privacy');
+    if (settings.enabledRulesets.annoyances) activeCategories.add('annoyances');
+    if (settings.enabledRulesets.security) activeCategories.add('security');
     if (settings.enabledRulesets.ads || settings.enabledRulesets.privacy) {
-      enableRulesetIds.push('redirects');
+      activeCategories.add('redirects');
     }
   }
 
-  const disableRulesetIds = STATIC_RULESET_IDS.filter(
-    (id) => !enableRulesetIds.includes(id),
-  );
+  const declaredIds = ext?.runtime?.getManifest?.()?.declarative_net_request?.rule_resources
+    ?.map((r) => r.id)
+    .filter(Boolean) ?? STATIC_RULESET_IDS;
+
+  const enableRulesetIds = [];
+  const disableRulesetIds = [];
+  for (const id of declaredIds) {
+    const baseCategory = id.split('_')[0];
+    if (activeCategories.has(baseCategory)) {
+      enableRulesetIds.push(id);
+    } else {
+      disableRulesetIds.push(id);
+    }
+  }
 
   await ext.declarativeNetRequest.updateEnabledRulesets({
     enableRulesetIds,
@@ -522,6 +538,7 @@ export async function syncDynamicRules(settings, subscriptions = [], quickFixes 
   const addRules = buildDynamicRules(settings, subscriptions, quickFixes, {
     maxDynamicRules,
     maxRegexRules,
+    unsupportedResourceTypes: caps.unsupportedDnrResourceTypes,
   });
 
   await ext.declarativeNetRequest.updateDynamicRules({
