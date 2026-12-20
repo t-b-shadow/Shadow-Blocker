@@ -1,0 +1,22 @@
+{
+  "extraPermissions": [],
+  "manifestOverrides": {
+    "background": {
+      "scripts": [
+        "src/background/service-worker.js"
+      ],
+      "type": "module"
+    },
+    "browser_specific_settings": {
+      "gecko": {
+        "id": "shadow-blocker@t-b-shadow",
+        "strict_min_version": "128.0",
+        "data_collection_permissions": {
+          "required": [
+            "none"
+          ]
+        }
+      }
+    }
+  }
+}

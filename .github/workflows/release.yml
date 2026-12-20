@@ -27,7 +27,7 @@ jobs:
       - name: Verify tests pass
         run: npm test
 
-      - name: Package full and compact ZIP archives
+      - name: Package Chrome & Firefox release ZIP archives
         run: npm run package-release
 
       - name: Verify SHA-256 checksums

@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Shadow Blocker",
   "short_name": "ShadowBlocker",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Fast Manifest V3 ad, tracker, and annoyance blocker with live Developer Mode telemetry and element picker.",
   "icons": {
     "16": "icons/icon16.png",
@@ -12,22 +12,16 @@
   },
   "permissions": [
     "declarativeNetRequest",
-    "declarativeNetRequestFeedback",
     "storage",
     "activeTab",
     "scripting",
     "alarms",
     "contextMenus",
-    "contentSettings",
     "privacy"
   ],
   "host_permissions": [
     "<all_urls>"
   ],
-  "background": {
-    "service_worker": "src/background/service-worker.js",
-    "type": "module"
-  },
   "action": {
     "default_title": "Shadow Blocker",
     "default_popup": "src/popup/popup.html",

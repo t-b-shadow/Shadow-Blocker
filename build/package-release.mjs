@@ -3,10 +3,10 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { COMPACT_RULE_BUDGETS, trimRulesForCompactBudget } from './compile-rules.mjs';
-import { buildDist } from './pack-dist.mjs';
+import { buildDist, buildTargetDist } from './pack-dist.mjs';
 
 const ROOT_DIR = path.resolve(import.meta.dirname, '..');
-const DIST_DIR = path.join(ROOT_DIR, 'dist');
+const DIST_ROOT = path.join(ROOT_DIR, 'dist');
 const RELEASE_DIR = path.join(ROOT_DIR, 'release');
 const RULESETS_DIR = path.join(ROOT_DIR, 'rulesets');
 const RESOURCES_DIR = path.join(ROOT_DIR, 'resources');
@@ -17,8 +17,7 @@ async function snapshotDir(dir) {
   const map = new Map();
   for (const entry of entries) {
     if (!entry.isFile()) continue;
-    const full = path.join(dir, entry.name);
-    map.set(entry.name, await fs.readFile(full));
+    map.set(entry.name, await fs.readFile(path.join(dir, entry.name)));
   }
   return map;
 }
@@ -36,9 +35,9 @@ async function sha256File(filePath) {
   return crypto.createHash('sha256').update(data).digest('hex');
 }
 
-function createZipFromDist(outZipPath) {
+function createZipFromDir(sourceDir, outZipPath) {
   execFileSync('zip', ['-r', '-q', outZipPath, '.'], {
-    cwd: DIST_DIR,
+    cwd: sourceDir,
     stdio: 'inherit',
   });
 }
@@ -52,7 +51,7 @@ async function hasCachedLists() {
   }
 }
 
-async function buildCompactInPlace() {
+async function buildCompactRulesetsInPlace() {
   if (await hasCachedLists()) {
     execFileSync(process.execPath, [path.join(ROOT_DIR, 'build', 'compile-rules.mjs'), '--compact'], {
       cwd: ROOT_DIR,
@@ -61,7 +60,6 @@ async function buildCompactInPlace() {
     return;
   }
 
-  // Fallback when .cache/lists is absent: trim committed static rulesets under 30k budget
   const metaPath = path.join(RULESETS_DIR, 'meta.json');
   const meta = JSON.parse(await fs.readFile(metaPath, 'utf8'));
   let totalRules = 0;
@@ -84,15 +82,17 @@ async function buildCompactInPlace() {
 
 export async function packageRelease() {
   const pkg = JSON.parse(await fs.readFile(path.join(ROOT_DIR, 'package.json'), 'utf8'));
-  const manifest = JSON.parse(await fs.readFile(path.join(ROOT_DIR, 'manifest.json'), 'utf8'));
+  const commonManifest = JSON.parse(await fs.readFile(path.join(ROOT_DIR, 'manifest.common.json'), 'utf8'));
 
-  if (pkg.version !== manifest.version) {
-    throw new Error(`Version mismatch: package.json (${pkg.version}) != manifest.json (${manifest.version})`);
+  if (pkg.version !== commonManifest.version) {
+    throw new Error(`Version mismatch: package.json (${pkg.version}) != manifest.common.json (${commonManifest.version})`);
   }
 
-  const version = pkg.version;
-  const fullZipName = `shadow-blocker-v${version}-full.zip`;
-  const compactZipName = `shadow-blocker-v${version}-compact.zip`;
+  const v = pkg.version;
+  const chromeDevZip = `shadow-blocker-v${v}-chrome-dev.zip`;
+  const firefoxFullZip = `shadow-blocker-v${v}-firefox-full.zip`;
+  const chromeCwsZip = `shadow-blocker-v${v}-chrome-cws.zip`;
+  const firefoxCompactZip = `shadow-blocker-v${v}-firefox-compact.zip`;
 
   const rulesetsBackup = await snapshotDir(RULESETS_DIR);
   const resourcesBackup = await snapshotDir(RESOURCES_DIR);
@@ -101,20 +101,21 @@ export async function packageRelease() {
   await fs.mkdir(RELEASE_DIR, { recursive: true });
 
   try {
-    // 1. Full build from current rulesets + dist
-    await buildDist();
-    const fullZipPath = path.join(RELEASE_DIR, fullZipName);
-    createZipFromDist(fullZipPath);
+    // 1. Full ~191k ruleset archives (Chrome Developer Mode + Firefox Full)
+    await buildDist({ targets: ['chrome', 'firefox'] });
+    createZipFromDir(path.join(DIST_ROOT, 'chrome'), path.join(RELEASE_DIR, chromeDevZip));
+    createZipFromDir(path.join(DIST_ROOT, 'firefox'), path.join(RELEASE_DIR, firefoxFullZip));
 
-    // 2. Compact (<30k) build
-    await buildCompactInPlace();
-    await buildDist();
-    const compactZipPath = path.join(RELEASE_DIR, compactZipName);
-    createZipFromDist(compactZipPath);
+    // 2. Compact <30k archives (Chrome Web Store without DNR feedback + Firefox Compact)
+    await buildCompactRulesetsInPlace();
+    await buildTargetDist('chrome-cws');
+    await buildTargetDist('firefox');
+    createZipFromDir(path.join(DIST_ROOT, 'chrome-cws'), path.join(RELEASE_DIR, chromeCwsZip));
+    createZipFromDir(path.join(DIST_ROOT, 'firefox'), path.join(RELEASE_DIR, firefoxCompactZip));
 
-    // 3. Generate SHA256SUMS.txt
+    const archiveNames = [chromeDevZip, chromeCwsZip, firefoxFullZip, firefoxCompactZip];
     const checksumLines = [];
-    for (const fileName of [fullZipName, compactZipName]) {
+    for (const fileName of archiveNames) {
       const digest = await sha256File(path.join(RELEASE_DIR, fileName));
       checksumLines.push(`${digest}  ${fileName}`);
     }
@@ -125,10 +126,9 @@ export async function packageRelease() {
       console.log(`  ${line}`);
     }
   } finally {
-    // Always restore tracked rulesets/ and resources/ plus full dist/
     await restoreDir(RULESETS_DIR, rulesetsBackup);
     await restoreDir(RESOURCES_DIR, resourcesBackup);
-    await buildDist();
+    await buildDist({ targets: ['chrome', 'firefox'] });
   }
 }
 

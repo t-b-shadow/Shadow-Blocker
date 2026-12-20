@@ -9,6 +9,7 @@ import {
   SUBRESOURCE_TYPES,
   parseFilterModifiers,
 } from './filter-utils.js';
+import { getCapabilities, getExt } from '../platform/index.js';
 
 const COSMETIC_SCRIPT_IDS = [
   'shadow-cosmetic-ads',
@@ -169,11 +170,46 @@ export function parseCustomNetworkRule(rawLine) {
 }
 
 /**
+ * Trims compiled dynamic DNR rules safely within browser quotas (30,000 on Chrome,
+ * 5,000 on Firefox MV3), preserving highest-priority allowlists, policies, and custom rules first.
+ */
+export function capDynamicRules(rules, maxRules, maxRegexRules = 1000) {
+  if (!Array.isArray(rules)) return [];
+  const hasLimit = typeof maxRules === 'number' && maxRules > 0;
+  let regexCount = 0;
+  for (const r of rules) {
+    if (r?.condition?.regexFilter) regexCount += 1;
+  }
+  if ((!hasLimit || rules.length <= maxRules) && regexCount <= maxRegexRules) {
+    return rules;
+  }
+
+  const prioritized = rules
+    .map((rule, index) => ({ rule, index }))
+    .sort((a, b) => {
+      const pDiff = (b.rule?.priority ?? 0) - (a.rule?.priority ?? 0);
+      return pDiff !== 0 ? pDiff : a.index - b.index;
+    });
+
+  const kept = [];
+  let keptRegex = 0;
+  for (const { rule } of prioritized) {
+    if (hasLimit && kept.length >= maxRules) break;
+    if (rule?.condition?.regexFilter) {
+      if (keptRegex >= maxRegexRules) continue;
+      keptRegex += 1;
+    }
+    kept.push(rule);
+  }
+  return kept;
+}
+
+/**
  * Builds the dynamic DNR rule array from tracking strippers, ETag/header hardening,
  * allowlist, site policies, 3p host matrix, custom user rules ($badfilter//regex/),
  * quick-fixes, and enabled runtime filter subscriptions.
  */
-export function buildDynamicRules(settings, subscriptions = [], quickFixes = null) {
+export function buildDynamicRules(settings, subscriptions = [], quickFixes = null, options = {}) {
   if (!settings.enabledGlobal) {
     return [];
   }
@@ -424,6 +460,9 @@ export function buildDynamicRules(settings, subscriptions = [], quickFixes = nul
     if (subOffset >= maxSubRules) break;
   }
 
+  if (typeof options?.maxDynamicRules === 'number' && options.maxDynamicRules > 0) {
+    return capDynamicRules(rules, options.maxDynamicRules, options.maxRegexRules ?? 1000);
+  }
   return rules;
 }
 
@@ -445,6 +484,9 @@ export function buildExcludeMatchPatterns(domains) {
 }
 
 export async function syncEnabledStaticRulesets(settings) {
+  const ext = getExt();
+  if (!ext?.declarativeNetRequest?.updateEnabledRulesets) return;
+
   const enableRulesetIds = [];
   if (settings.enabledGlobal) {
     if (settings.enabledRulesets.ads) enableRulesetIds.push('ads');
@@ -460,18 +502,29 @@ export async function syncEnabledStaticRulesets(settings) {
     (id) => !enableRulesetIds.includes(id),
   );
 
-  await chrome.declarativeNetRequest.updateEnabledRulesets({
+  await ext.declarativeNetRequest.updateEnabledRulesets({
     enableRulesetIds,
     disableRulesetIds,
   });
 }
 
 export async function syncDynamicRules(settings, subscriptions = [], quickFixes = null) {
-  const existing = await chrome.declarativeNetRequest.getDynamicRules();
-  const removeRuleIds = existing.map((rule) => rule.id);
-  const addRules = buildDynamicRules(settings, subscriptions, quickFixes);
+  const ext = getExt();
+  if (!ext?.declarativeNetRequest?.updateDynamicRules) return 0;
 
-  await chrome.declarativeNetRequest.updateDynamicRules({
+  const caps = getCapabilities(ext);
+  const maxDynamicRules =
+    ext.declarativeNetRequest.MAX_NUMBER_OF_DYNAMIC_RULES ?? caps.maxDynamicRulesDefault ?? 30000;
+  const maxRegexRules = ext.declarativeNetRequest.MAX_NUMBER_OF_REGEX_RULES ?? 1000;
+
+  const existing = await ext.declarativeNetRequest.getDynamicRules();
+  const removeRuleIds = existing.map((rule) => rule.id);
+  const addRules = buildDynamicRules(settings, subscriptions, quickFixes, {
+    maxDynamicRules,
+    maxRegexRules,
+  });
+
+  await ext.declarativeNetRequest.updateDynamicRules({
     removeRuleIds,
     addRules,
   });
@@ -479,11 +532,14 @@ export async function syncDynamicRules(settings, subscriptions = [], quickFixes 
 }
 
 export async function syncCosmeticContentScripts(settings, sessionAllowlisted = []) {
-  const registered = await chrome.scripting.getRegisteredContentScripts({
+  const ext = getExt();
+  if (!ext?.scripting?.registerContentScripts) return;
+
+  const registered = await ext.scripting.getRegisteredContentScripts({
     ids: COSMETIC_SCRIPT_IDS,
   });
   if (registered.length > 0) {
-    await chrome.scripting.unregisterContentScripts({
+    await ext.scripting.unregisterContentScripts({
       ids: registered.map((item) => item.id),
     });
   }
@@ -557,7 +613,17 @@ export async function syncCosmeticContentScripts(settings, sessionAllowlisted = 
   }
 
   if (toRegister.length > 0) {
-    await chrome.scripting.registerContentScripts(toRegister);
+    try {
+      await ext.scripting.registerContentScripts(toRegister);
+    } catch (err) {
+      // Fallback for browsers rejecting persistAcrossSessions
+      const stripped = toRegister.map(({ persistAcrossSessions, ...rest }) => rest);
+      try {
+        await ext.scripting.registerContentScripts(stripped);
+      } catch {
+        throw err;
+      }
+    }
   }
 }
 

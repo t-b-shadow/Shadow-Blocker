@@ -38,11 +38,12 @@ import {
   resolveProceduralRulesForHost,
 } from '../src/background/cosmetic-resolver.js';
 import { compileCustomFilterList } from '../src/background/custom-list-compiler.js';
+import { buildTargetManifest } from '../build/manifest-builder.mjs';
 
 const ROOT_DIR = path.resolve(import.meta.dirname, '..');
 
-test('manifest.json and compiled static DNR rulesets satisfy MV3 constraints', async () => {
-  const manifest = JSON.parse(await fs.readFile(path.join(ROOT_DIR, 'manifest.json'), 'utf8'));
+test('manifest.common.json, Chrome/Firefox manifests, and compiled static DNR rulesets satisfy MV3 constraints', async () => {
+  const manifest = await buildTargetManifest('chrome');
   assert.equal(manifest.manifest_version, 3);
   assert.ok(manifest.permissions.includes('declarativeNetRequest'));
   assert.ok(manifest.permissions.includes('declarativeNetRequestFeedback'));
@@ -794,7 +795,7 @@ test('Batch 4: full ABP custom modifiers, Chrome sync chunking, regional presets
   const cosmeticResolver = await import('../src/background/cosmetic-resolver.js');
   const storage = await import('../src/background/storage.js');
 
-  const manifest = JSON.parse(fs.readFileSync(path.resolve('manifest.json'), 'utf8'));
+  const manifest = await buildTargetManifest('chrome');
   assert.equal(manifest.permissions.includes('contextMenus'), true);
   assert.equal(manifest.devtools_page, 'src/devtools/devtools.html');
 
@@ -889,7 +890,7 @@ test('Batch 5: commands, JS/WebRTC/ETag stealth, hostMatrix, /regex/, $badfilter
   const quickFixesMod = await import('../src/background/quick-fixes.js');
   const compileMod = await import('../build/compile-rules.mjs');
 
-  const manifest = JSON.parse(fs.readFileSync(path.resolve('manifest.json'), 'utf8'));
+  const manifest = await buildTargetManifest('chrome');
   assert.equal(manifest.permissions.includes('contentSettings'), true);
   assert.equal(manifest.permissions.includes('privacy'), true);
   assert.ok(manifest.commands['launch-zapper']);
@@ -1063,4 +1064,108 @@ test('Batch 5: commands, JS/WebRTC/ETag stealth, hostMatrix, /regex/, $badfilter
   const trimmed = compileMod.trimRulesForCompactBudget(sampleRules, 2);
   assert.equal(trimmed.length, 2);
   assert.equal(trimmed[0].action.type, 'allow');
+});
+
+test('Cross-browser architecture: Chrome dev/cws & Firefox manifests, platform adapters, and dynamic quota capping', async () => {
+  const chromePlatform = await import('../chrome/platform.js');
+  const firefoxPlatform = await import('../firefox/platform.js');
+  const dynamicRules = await import('../src/background/dynamic-rules.js');
+
+  const [chromeManifest, cwsManifest, firefoxManifest] = await Promise.all([
+    buildTargetManifest('chrome'),
+    buildTargetManifest('chrome-cws'),
+    buildTargetManifest('firefox'),
+  ]);
+
+  // 1. Target manifests isolate Chrome vs CWS vs Firefox differences cleanly
+  assert.equal(chromeManifest.background.service_worker, 'src/background/service-worker.js');
+  assert.equal(chromeManifest.permissions.includes('contentSettings'), true);
+  assert.equal(chromeManifest.permissions.includes('declarativeNetRequestFeedback'), true);
+
+  assert.equal(cwsManifest.background.service_worker, 'src/background/service-worker.js');
+  assert.equal(cwsManifest.permissions.includes('contentSettings'), true);
+  assert.equal(cwsManifest.permissions.includes('declarativeNetRequestFeedback'), false);
+
+  assert.deepEqual(firefoxManifest.background.scripts, ['src/background/service-worker.js']);
+  assert.equal(firefoxManifest.background.service_worker, undefined);
+  assert.ok(firefoxManifest.browser_specific_settings?.gecko?.id);
+  assert.equal(firefoxManifest.permissions.includes('privacy'), true);
+  assert.equal(firefoxManifest.permissions.includes('contentSettings'), false);
+  assert.equal(firefoxManifest.permissions.includes('declarativeNetRequestFeedback'), false);
+  assert.deepEqual(firefoxManifest.commands, chromeManifest.commands);
+  assert.deepEqual(firefoxManifest.content_scripts, chromeManifest.content_scripts);
+
+  // 2. Chrome & Firefox platform adapters adapt APIs safely
+  const jsSets = [];
+  const fakeChromeExt = {
+    runtime: { lastError: null },
+    contentSettings: {
+      javascript: {
+        clear: (_opts, cb) => cb(),
+        set: (rule, cb) => { jsSets.push(rule); cb(); },
+      },
+    },
+    privacy: { network: { webRTCIPHandlingPolicy: { set: (_opts, cb) => cb(), clear: (_opts, cb) => cb() } } },
+    declarativeNetRequest: {
+      onRuleMatchedDebug: {},
+      testMatchOutcome: async () => ({ matchedRules: [{ ruleId: 1 }] }),
+      getMatchedRules: async () => ({ rulesMatchedInfo: [{ ruleId: 1 }, { ruleId: 2 }] }),
+      getAvailableStaticRuleCount: async () => 120000,
+      setExtensionActionOptions: async () => {},
+      MAX_NUMBER_OF_DYNAMIC_RULES: 30000,
+    },
+    storage: { sync: {}, session: {} },
+  };
+  const cCaps = chromePlatform.detectCapabilities(fakeChromeExt);
+  assert.equal(cCaps.platform, 'chrome');
+  assert.equal(cCaps.jsSiteBlocking, true);
+  assert.equal(cCaps.dnrMatchTester, true);
+  assert.equal(cCaps.maxDynamicRulesDefault, 30000);
+  await chromePlatform.applyJsSiteBlocking(fakeChromeExt, ['ads.example']);
+  assert.equal(jsSets.length, 2);
+  assert.equal((await chromePlatform.testUrlMatchOutcome(fakeChromeExt, { url: 'https://a.test' })).supported, true);
+
+  let firefoxWebRtcValue = null;
+  const origBrowser = globalThis.browser;
+  globalThis.browser = {
+    privacy: {
+      network: {
+        webRTCIPHandlingPolicy: {
+          set: async (arg) => { firefoxWebRtcValue = arg.value; },
+          clear: async () => { firefoxWebRtcValue = 'cleared'; },
+        },
+      },
+    },
+  };
+  try {
+    const fakeFirefoxExt = {
+      privacy: globalThis.browser.privacy,
+      declarativeNetRequest: { MAX_NUMBER_OF_DYNAMIC_RULES: 5000 },
+      storage: { sync: {}, session: {} },
+    };
+    const fCaps = firefoxPlatform.detectCapabilities(fakeFirefoxExt);
+    assert.equal(fCaps.platform, 'firefox');
+    assert.equal(fCaps.jsSiteBlocking, false);
+    assert.equal(fCaps.dnrDebugFeedback, false);
+    assert.equal(fCaps.dnrMatchTester, false);
+    assert.equal(fCaps.maxDynamicRulesDefault, 5000);
+    await firefoxPlatform.applyWebRtcPolicy(fakeFirefoxExt, true);
+    assert.equal(firefoxWebRtcValue, 'disable_non_proxied_udp');
+    assert.equal((await firefoxPlatform.applyJsSiteBlocking(fakeFirefoxExt, ['a.com'])).supported, false);
+    assert.equal((await firefoxPlatform.testUrlMatchOutcome(fakeFirefoxExt, {})).supported, false);
+    assert.equal((await firefoxPlatform.syncExtensionActionOptions(fakeFirefoxExt, true)).supported, false);
+  } finally {
+    globalThis.browser = origBrowser;
+  }
+
+  // 3. Dynamic rule quota cap preserves high-priority allowlists over low-priority rules (Firefox 5k cap)
+  const mixedRules = [
+    { id: 20001, priority: 500000, action: { type: 'block' }, condition: { urlFilter: '||low.example^' } },
+    { id: 100, priority: 10000000, action: { type: 'allow' }, condition: { requestDomains: ['safe.example'] } },
+    { id: 10001, priority: 3000000, action: { type: 'block' }, condition: { urlFilter: '||mid.example^' } },
+  ];
+  const capped = dynamicRules.capDynamicRules(mixedRules, 2);
+  assert.equal(capped.length, 2);
+  assert.equal(capped[0].id, 100);
+  assert.equal(capped[1].id, 10001);
 });

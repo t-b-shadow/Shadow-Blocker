@@ -38,6 +38,15 @@ import {
   parseQuickFixesText,
   saveQuickFixesState,
 } from './quick-fixes.js';
+import {
+  applyJsSiteBlocking,
+  applyWebRtcPolicy,
+  getCapabilities,
+  getExt,
+  getMatchedRulesCountForTab,
+  syncExtensionActionOptions,
+  testUrlMatchOutcome,
+} from '../platform/index.js';
 
 const MAX_TAB_LOGS = 120;
 const MAX_GLOBAL_LOGS = 400;
@@ -155,18 +164,21 @@ async function loadMeta() {
 }
 
 async function configureBadge(settings) {
+  const ext = getExt();
   try {
     const showBadge = Boolean(settings.enabledGlobal && settings.features?.showBadgeCount !== false);
-    await chrome.declarativeNetRequest.setExtensionActionOptions({
-      displayActionCountAsBadgeText: showBadge,
-    });
-    await chrome.action.setBadgeBackgroundColor({
-      color: settings.enabledGlobal ? '#4f46e5' : '#64748b',
-    });
-    if (!settings.enabledGlobal) {
-      await chrome.action.setBadgeText({ text: 'OFF' });
-    } else if (!showBadge) {
-      await chrome.action.setBadgeText({ text: '' });
+    await syncExtensionActionOptions(showBadge, ext);
+    if (ext?.action?.setBadgeBackgroundColor) {
+      await ext.action.setBadgeBackgroundColor({
+        color: settings.enabledGlobal ? '#4f46e5' : '#64748b',
+      });
+    }
+    if (ext?.action?.setBadgeText) {
+      if (!settings.enabledGlobal) {
+        await ext.action.setBadgeText({ text: 'OFF' });
+      } else if (!showBadge) {
+        await ext.action.setBadgeText({ text: '' });
+      }
     }
   } catch (err) {
     console.warn('Badge config warning:', err);
@@ -197,63 +209,18 @@ async function syncSubscriptionAlarm(settings) {
 }
 
 async function syncWebRtcPrivacyPolicy(settings) {
-  const api = chrome.privacy?.network?.webRTCIPHandlingPolicy;
-  if (!api) return;
   const blockWebRtc = Boolean(settings.enabledGlobal && settings.features?.blockWebRtcLeak === true);
-  await new Promise((resolve) => {
-    try {
-      if (blockWebRtc) {
-        api.set({ value: 'disable_non_proxied_udp' }, () => {
-          void chrome.runtime.lastError;
-          resolve();
-        });
-      } else {
-        api.clear({}, () => {
-          void chrome.runtime.lastError;
-          resolve();
-        });
-      }
-    } catch {
-      resolve();
-    }
-  });
+  await applyWebRtcPolicy(blockWebRtc);
 }
 
 async function syncJsContentSettings(settings) {
-  const jsApi = chrome.contentSettings?.javascript;
-  if (!jsApi) return;
-  await new Promise((resolve) => {
-    try {
-      jsApi.clear({}, () => {
-        void chrome.runtime.lastError;
-        resolve();
-      });
-    } catch {
-      resolve();
-    }
-  });
-
-  if (!settings.enabledGlobal) return;
-  const blockedHosts = Object.entries(settings.sitePolicies ?? {})
-    .filter(([, pol]) => pol?.blockJavascript === true)
-    .map(([host]) => normalizeDomain(host))
-    .filter((host) => Boolean(host && !isDomainInList(host, settings.allowlistedDomains)));
-
-  for (const host of blockedHosts) {
-    const patterns = host.includes('.') ? [`*://${host}/*`, `*://*.${host}/*`] : [`*://${host}/*`];
-    for (const primaryPattern of patterns) {
-      await new Promise((resolve) => {
-        try {
-          jsApi.set({ primaryPattern, setting: 'block' }, () => {
-            void chrome.runtime.lastError;
-            resolve();
-          });
-        } catch {
-          resolve();
-        }
-      });
-    }
-  }
+  const blockedHosts = settings.enabledGlobal
+    ? Object.entries(settings.sitePolicies ?? {})
+        .filter(([, pol]) => pol?.blockJavascript === true)
+        .map(([host]) => normalizeDomain(host))
+        .filter((host) => Boolean(host && !isDomainInList(host, settings.allowlistedDomains)))
+    : [];
+  await applyJsSiteBlocking(blockedHosts);
 }
 
 async function refreshQuickFixesNow() {
@@ -604,11 +571,14 @@ async function getActiveTabInfo() {
 async function getMatchedCountForTab(tabId) {
   if (typeof tabId !== 'number' || tabId < 0) return 0;
   try {
-    const { rulesMatchedInfo } = await chrome.declarativeNetRequest.getMatchedRules({ tabId });
-    return rulesMatchedInfo.length;
+    const apiCount = await getMatchedRulesCountForTab(tabId);
+    if (typeof apiCount === 'number') {
+      return apiCount;
+    }
   } catch {
-    return (tabMatchedLogs.get(tabId) ?? []).length;
+    // Fallback to logged entries (e.g. Firefox MV3 or CWS build without feedback permission)
   }
+  return (tabMatchedLogs.get(tabId) ?? []).length;
 }
 
 async function fetchSubscriptionText(url, timeoutMs = 15000) {
@@ -640,8 +610,20 @@ function summarizeSubscriptions(subs) {
   }));
 }
 
+async function safeDnrCall(fn, fallbackValue) {
+  if (typeof fn !== 'function') return fallbackValue;
+  try {
+    return await fn();
+  } catch {
+    return fallbackValue;
+  }
+}
+
 async function buildOptionsPayload() {
   await flushStats();
+  const ext = getExt();
+  const caps = getCapabilities(ext);
+  const dnr = ext?.declarativeNetRequest;
   const [
     settings,
     subscriptions,
@@ -658,15 +640,16 @@ async function buildOptionsPayload() {
     getSubscriptions(),
     getStats(),
     loadMeta(),
-    chrome.declarativeNetRequest.getAvailableStaticRuleCount(),
-    chrome.declarativeNetRequest.getDynamicRules(),
-    chrome.declarativeNetRequest.getEnabledRulesets(),
+    safeDnrCall(dnr?.getAvailableStaticRuleCount?.bind(dnr), null),
+    safeDnrCall(dnr?.getDynamicRules?.bind(dnr), []),
+    safeDnrCall(dnr?.getEnabledRulesets?.bind(dnr), []),
     chrome.storage.local.get(AUTO_UPDATE_KEY),
     getChromeSyncMeta(),
     getQuickFixesState(),
   ]);
 
   return {
+    capabilities: caps,
     settings,
     subscriptions: summarizeSubscriptions(subscriptions),
     stats,
@@ -684,12 +667,14 @@ async function buildOptionsPayload() {
         }
       : null,
     quotas: {
+      platform: caps.platform,
+      platformLabel: caps.platformLabel,
       availableStaticRules,
-      dynamicRulesCount: dynamicRules.length,
-      maxDynamicRules: chrome.declarativeNetRequest.MAX_NUMBER_OF_DYNAMIC_RULES ?? 30000,
-      maxUnsafeDynamicRules: chrome.declarativeNetRequest.MAX_NUMBER_OF_UNSAFE_DYNAMIC_RULES ?? 5000,
-      guaranteedStaticRules: chrome.declarativeNetRequest.GUARANTEED_MINIMUM_STATIC_RULES ?? 30000,
-      enabledRulesets,
+      dynamicRulesCount: Array.isArray(dynamicRules) ? dynamicRules.length : 0,
+      maxDynamicRules: dnr?.MAX_NUMBER_OF_DYNAMIC_RULES ?? caps.maxDynamicRulesDefault ?? 30000,
+      maxUnsafeDynamicRules: dnr?.MAX_NUMBER_OF_UNSAFE_DYNAMIC_RULES ?? 5000,
+      guaranteedStaticRules: dnr?.GUARANTEED_MINIMUM_STATIC_RULES ?? caps.guaranteedStaticRulesDefault ?? 30000,
+      enabledRulesets: Array.isArray(enabledRulesets) ? enabledRulesets : [],
     },
   };
 }
@@ -823,6 +808,7 @@ async function handleMessage(message, sender) {
         ? resolveProceduralRulesForHost(hostname, proceduralIndex, effectiveSettings, quickFixes)
         : { active: false, rules: [] };
       return {
+        capabilities: getCapabilities(),
         tabId,
         hostname,
         enabledGlobal: settings.enabledGlobal,
@@ -971,6 +957,7 @@ async function handleMessage(message, sender) {
           .filter((h) => h && h !== activeTab.hostname),
       )];
       return {
+        capabilities: getCapabilities(),
         settings,
         activeTab,
         siteAllowlisted,
@@ -1341,12 +1328,11 @@ async function handleMessage(message, sender) {
     }
 
     case 'TEST_URL_MATCH': {
-      const outcome = await chrome.declarativeNetRequest.testMatchOutcome({
+      return testUrlMatchOutcome({
         url: message.url,
         type: message.resourceType || 'script',
         initiator: message.initiator || undefined,
       });
-      return { matchedRules: outcome.matchedRules ?? [] };
     }
 
     default:

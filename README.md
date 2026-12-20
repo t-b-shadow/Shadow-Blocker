@@ -83,7 +83,7 @@ Because YouTube aggressively checks for adblock side effects (`net::ERR_BLOCKED_
     - `static.doubleclick.net/instream/ad_status.js` → `youtube-ad-status.js` (`window.google_ad_status = 1; window.yt_ad_status = 1;`)
     - `googleads.g.doubleclick.net/pagead/*`, `pagead2.googlesyndication.com/pagead/*`, `youtube.com/youtubei/v1/player/ad_break`, `youtube.com/get_midroll_info`, `youtube.com/pagead/`, `youtube.com/api/stats/ads`, `youtube.com/api/stats/qoe?...event=streamingstats`, `youtube.com/pcs/activeview`, and `youtube.com/ptracking` → `noopjson.json` / `noopjs.js` / `1x1-transparent.gif`.
 - **Layer B — `MAIN`-World Stealth Engine (`src/content/youtube-main.js`):**
-  - Statically declared in `manifest.json` (`"world": "MAIN"`, `run_at: "document_start"`, `all_frames: true`) to avoid async registration races after extension reloads; respects `Pause on youtube.com` and the Ads/Auto-Skip toggles via `__shadowBlockerYtConfig` events from `youtube-dom.js`.
+  - Statically declared in `manifest.common.json` (`"world": "MAIN"`, `run_at: "document_start"`, `all_frames: true`) to avoid async registration races after extension reloads; respects `Pause on youtube.com` and the Ads/Auto-Skip toggles via `__shadowBlockerYtConfig` events from `youtube-dom.js`.
   - Pre-sets `window.google_ad_status = 1` and `window.yt_ad_status = 1`.
   - Masks patched functions (`JSON.parse`, `window.fetch`, `window.setTimeout`, `Response.prototype.json/text`, `navigator.sendBeacon`) through a `Function.prototype.toString` `WeakMap` (`maskAsNative`) preserving `[native code]` output, `.name`, and `.length`.
   - Accelerates YouTube's 15–20s anti-adblock stall timers (`window.setTimeout` 17s `0.001x` boost) to prevent black/loading pre-roll delays.
@@ -130,59 +130,62 @@ Because YouTube aggressively checks for adblock side effects (`net::ERR_BLOCKED_
 ## Project Structure
 
 ```text
-shadow_blocker/
-├── manifest.json                   # Chrome MV3 manifest (permissions, MAIN/ISOLATED YT scripts)
-├── package.json                    # Build, list-update, dist, and test scripts
+shadow_blocker/                     # ROOT (Shared core, rulesets, UI, tests & build pipeline)
+├── manifest.common.json            # Canonical shared MV3 definitions (commands, rulesets, YT/content scripts)
+├── package.json                    # Multi-target build, list-update, release, and test scripts
+├── chrome/
+│   ├── manifest.json               # Chrome overlay (service_worker, contentSettings, dev/CWS permissions)
+│   └── platform.js                 # Chrome runtime adapter (contentSettings, DNR match log, URL tester, 30k cap)
+├── firefox/
+│   ├── manifest.json               # Firefox MV3 overlay (gecko ID, background.scripts, data_collection_permissions)
+│   └── platform.js                 # Firefox runtime adapter (browser/chrome WebRTC bridge, 5k dynamic cap, UI fallbacks)
 ├── build/
 │   ├── sources.json                # Upstream filter list URLs and rule budgets
+│   ├── manifest-builder.mjs        # Merges manifest.common.json + chrome/ or firefox/ (+ chrome-cws)
 │   ├── fetch-lists.mjs             # Downloads raw .txt lists into .cache/lists/
 │   ├── compile-rules.mjs           # Converts lists to DNR JSON + cosmetic CSS/JSON
-│   ├── pack-dist.mjs               # Copies runtime extension assets into dist/
+│   ├── pack-dist.mjs               # Emits clean dist/chrome, dist/chrome-cws & dist/firefox targets
+│   ├── package-release.mjs         # Builds Chrome Dev, Chrome CWS & Firefox .zip bundles + SHA256SUMS.txt
 │   └── generate-icons.mjs          # Pure-Node PNG shield icon generator
 ├── icons/                          # Extension icons (16, 32, 48, 128 px)
 ├── resources/                      # Local no-op JS/CSS/JSON/image & YT ad_status stubs
 ├── rulesets/                       # Pre-compiled DNR rulesets, CSS, and meta.json
 ├── src/
+│   ├── platform/                   # Browser abstraction layer (replaced per target in dist/<browser>/)
 │   ├── background/
 │   │   ├── storage.js              # Settings, subscriptions & daily/lifetime stats
-│   │   ├── sync-store.js           # Chunked chrome.storage.sync backup helpers
+│   │   ├── sync-store.js           # Chunked storage.sync backup helpers
 │   │   ├── regional-lists.js       # Regional language presets & locale matcher
 │   │   ├── filter-utils.js         # Shared ABP modifier parser ($script, $csp, $badfilter)
 │   │   ├── procedural-parser.js    # Shared :has-text / :style() / :remove-attr() parser
 │   │   ├── quick-fixes.js          # Live uAssets quick-fixes network/YT parser
 │   │   ├── lifetime-store.js       # window.localStorage mirror for UI instant hydration
 │   │   ├── custom-list-compiler.js # Runtime Adblock/hosts parser for custom lists
-│   │   ├── dynamic-rules.js        # DNR syncing, Host Matrix, /regex/, $badfilter, ETag
+│   │   ├── dynamic-rules.js        # DNR syncing, Host Matrix, /regex/, $badfilter, ETag, quota cap
 │   │   ├── cosmetic-resolver.js    # Per-host cosmetic, :style(), quick-fix & YT resolver
 │   │   └── service-worker.js       # Commands, contextMenus, alarms, WebRTC/JS & DevTools RPC
 │   ├── blocked/                    # Malware/phishing warning interstitial & bypass UI
-│   ├── content/
-│   │   ├── cosmetic.js             # Domain cosmetic injector, config bridge & scroll guard
-│   │   ├── link-unwrapper.js       # Bounce/click-tracker unwrapper & <a ping> stripper
-│   │   ├── procedural.js           # :has-text / :upward / :remove procedural filter engine
-│   │   ├── popup-guard.js          # MAIN-world popup & popunder blocker
-│   │   ├── distraction-guard.js    # MAIN-world notification permission auto-deny
-│   │   ├── zapper.js               # On-demand 1-click Element Zapper with Undo stack
-│   │   ├── picker.js               # On-demand closed Shadow DOM Element Picker
-│   │   ├── youtube-main.js         # MAIN-world stealth proxy, bait spoof & JSON pruner
-│   │   └── youtube-dom.js          # YouTube sponsored CSS, skip/seek & enforcement guard
-│   ├── devtools/                   # Chrome DevTools (F12) live tracker & cosmetic audit
-│   ├── popup/                      # Extension action popup UI
-│   └── options/                    # Settings, custom rules, quotas & URL tester
+│   ├── content/                    # Shared content scripts (cosmetic, procedural, YT stealth, zapper, picker)
+│   ├── devtools/                   # DevTools (F12) live tracker & cosmetic audit panel
+│   ├── popup/                      # Capability-aware extension action popup UI
+│   └── options/                    # Capability-aware settings, custom rules, quotas & URL tester
 ├── tests/
-│   └── shadow-blocker.test.mjs     # Node test suite (rulesets, DNR, cosmetic, YT stealth)
-└── dist/                           # Clean unpacked extension output (generated)
+│   └── shadow-blocker.test.mjs     # 12 Node/VM suites (rulesets, Chrome/Firefox manifests & adapters, YT stealth)
+└── dist/
+    ├── chrome/                     # Clean Chrome Developer Mode build (Load unpacked)
+    ├── chrome-cws/                 # Chrome Web Store build (npm run build-cws)
+    └── firefox/                    # Firefox MV3 build (Load Temporary Add-on / AMO .zip)
 ```
 
 ---
 
-## Quick Start (Chrome Developer Mode)
+## Quick Start (Chrome & Firefox)
 
 ### Prerequisites
 - **Node.js** `>= 22` (tested on `v26.15.0`)
-- **Google Chrome** (or Chromium-based browser)
+- **Google Chrome** and/or **Mozilla Firefox** (`>= 128`)
 
-### 1. Install Dependencies & Build Clean Output
+### 1. Install Dependencies & Build Both Browser Targets
 
 ```bash
 npm install
@@ -199,10 +202,15 @@ npm run update-rules
 
 1. Open `chrome://extensions` in Chrome.
 2. Enable **Developer mode** in the top-right corner.
-3. Click **Load unpacked** and select the generated `dist/` folder inside this repository.
+3. Click **Load unpacked** and select **`dist/chrome/`** inside this repository.
 4. Pin **Shadow Blocker** to your toolbar.
 
-> **Tip:** Load `dist/` instead of the repository root so Chrome does not scan `node_modules/`, `.cache/`, or dotfiles. Whenever you modify files under `src/`, run `npm run build-dist` and click **Reload** on the extension card in `chrome://extensions`.
+### 3. Load in Firefox
+
+1. Open `about:debugging#/runtime/this-firefox` in Firefox.
+2. Click **Load Temporary Add-on...** and select **`dist/firefox/manifest.json`**.
+
+> **Tip:** Always load **`dist/chrome/`** or **`dist/firefox/`** instead of the repository root so neither browser scans `node_modules/`, `.cache/`, or build tooling. After editing `src/`, run `npm run build-dist` and reload the extension.
 
 ---
 
@@ -212,14 +220,17 @@ npm run update-rules
 | :--- | :--- |
 | `npm run fetch-lists` | Downloads latest filter lists defined in `build/sources.json` into `.cache/lists/` (supports `-- --offline`). |
 | `npm run build-rules` | Compiles cached lists into `rulesets/*.json`, cosmetic CSS/domain maps, and syncs `resources/`. |
-| `npm run build-dist` | Assembles a clean, ready-to-load unpacked extension directory at `dist/`. |
-| `npm run build-compact` | Compiles `< 30k` guaranteed-static rules (`--compact`) and builds `dist/`. |
-| `npm run package-release` | Creates full & compact `.zip` release bundles + `SHA256SUMS.txt` inside `release/`. |
+| `npm run build-dist` | Builds unpacked Chrome (`dist/chrome/`) and Firefox (`dist/firefox/`) targets. |
+| `npm run build-chrome` | Builds Chrome Developer Mode target at `dist/chrome/`. |
+| `npm run build-cws` | Builds Chrome Web Store target (without `declarativeNetRequestFeedback`) at `dist/chrome-cws/`. |
+| `npm run build-firefox` | Builds Firefox MV3 target at `dist/firefox/`. |
+| `npm run build-compact` | Compiles `< 30k` guaranteed-static rules (`--compact`) and packs `dist/chrome/` + `dist/firefox/`. |
+| `npm run package-release` | Creates Chrome Dev, Chrome CWS, Firefox Full & Firefox Compact `.zip` bundles + `SHA256SUMS.txt` inside `release/`. |
 | `npm run update-rules` | Runs `fetch-lists`, `build-rules`, and `build-dist` in sequence. |
-| `npm test` | Runs all 11 unit & integration suites via Node's built-in test runner (`node --test`). |
+| `npm test` | Runs all 12 unit & integration suites via Node's built-in test runner (`node --test`). |
 
 ### What `tests/shadow-blocker.test.mjs` Verifies
-1. `manifest.json` and all static rulesets pass MV3 structural validation, regex/total quotas, stub file existence, and priority hierarchy checks.
+1. `manifest.common.json`, target manifests, and all static rulesets pass MV3 structural validation, regex/total quotas, stub file existence, and priority hierarchy checks.
 2. `extractCosmeticRules` handles `#@#` exceptions, domain exclusions (`~domain`), `>` child combinators, and skips scriptlets/extended syntax.
 3. Compiled `youtube.com` cosmetic rules include ad-slot selectors, and `youtube-main.js` (executed in a `node:vm` sandbox) sets `google_ad_status`, masks `toString()`, short-circuits `fetch`/`sendBeacon` bait calls, and prunes `ytInitialPlayerResponse`, `ytplayer`, `JSON.parse`, `Response.prototype.json`, `enforcementMessageViewModel`, and sponsored feed items.
 4. Domain normalization, subdomain hierarchy, and allowlist matching behave accurately.
@@ -230,6 +241,7 @@ npm run update-rules
 9. Batch 3 per-site policies (`getSitePolicy`, `noCosmetic`, `noPopups`, `block3pScripts`, `block3pFrames`, `blockRemoteFonts`), DNR `modifyHeaders` hardening, and `link-unwrapper.js` bounce-URL / `<a ping>` stripping behave cleanly.
 10. Batch 4 full ABP custom rule modifiers (`$script`, `$3p`, `$domain=`, `$removeparam=`, `$csp=`, `$document`), Chrome Sync UTF-8 chunking roundtrip, regional language presets (`recommendRegionalPreset`), floating video shield flag, HTML nesting balance, and manifest checks pass cleanly.
 11. Batch 5 permissions (`contentSettings`, `privacy`), `commands` hotkeys, WebRTC/ETag stealth, Host Matrix priority & rules, `/regex/` RE2 safety, `$badfilter` suppression, `:style()` & `:remove-attr()` execution in VM, `--compact` `<30k` trimmer, and `quick-fixes.js` parser pass cleanly.
+12. Cross-browser architecture (`manifest.common.json`, `chrome/manifest.json`, `firefox/manifest.json`, `chrome/platform.js`, `firefox/platform.js`, and Firefox `5,000`-rule `capDynamicRules` trimming) passes cleanly.
 
 ---
 
@@ -243,22 +255,23 @@ npm run update-rules
 
 ---
 
-## Chrome Web Store Note
+## Chrome Web Store & Firefox AMO Notes
 
-`manifest.json` includes the `"declarativeNetRequestFeedback"` permission so the Popup **Developer Match Log** (`onRuleMatchedDebug`) and **Options URL Tester** (`testMatchOutcome`) work locally in Developer Mode. Before publishing to the Chrome Web Store, remove `"declarativeNetRequestFeedback"` from `manifest.json` (or strip it in a release build) and consider capping default-enabled static rules if targeting users with multiple blockers installed.
+- **Chrome Web Store (`npm run build-cws`):** Automatically strips `"declarativeNetRequestFeedback"` from `dist/chrome-cws/manifest.json` while keeping `contentSettings` and `privacy`. Use `npm run package-release` for a compact `< 30k` CWS submission zip (`shadow-blocker-v<version>-chrome-cws.zip`).
+- **Mozilla Firefox (`npm run build-firefox`):** Emits `dist/firefox/` with `browser_specific_settings.gecko`, `background.scripts` (`type: "module"`), `firefox/platform.js` (`5,000` dynamic rule quota safety, WebRTC privacy support, and graceful fallbacks for Chrome-only `contentSettings` / `testMatchOutcome` / `onRuleMatchedDebug`).
 
 ---
 
 ## Future Improvements
 
-- **Automated Browser E2E Verification:** Add Playwright/Puppeteer tests launching Chromium with `--load-extension=./dist` to verify live network blocking, YouTube playback, Element Picker persistence, Host Matrix rules, and popup/settings toggles automatically.
-- **Cross-Browser Packaging & CWS Build Mode:** Add a production build flag (`--release`) to strip `declarativeNetRequestFeedback` and emit browser-specific manifest adjustments for Firefox MV3 / Edge.
+- **Automated Browser E2E Verification:** Add Playwright/Puppeteer tests launching Chromium (`--load-extension=./dist/chrome`) and Firefox to verify live network blocking, YouTube playback, Element Picker persistence, Host Matrix rules, and popup/settings toggles automatically.
 
 ---
 
 ## License & Community
 
 - **License:** [MIT License](LICENSE) (original extension source code).
+- **Privacy Policy:** See [PRIVACY.md](PRIVACY.md).
 - **Third-Party Filter Lists & Tools:** See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for upstream filter list credits and licensing notes.
 - **Release History:** See [CHANGELOG.md](CHANGELOG.md).
 - **Contributing & Security:** See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md).

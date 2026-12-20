@@ -668,17 +668,23 @@ function renderCosmeticRules(customCosmeticRules) {
 function renderQuotas(meta, quotas) {
   quotasGrid.textContent = '';
   const staticUsed = meta?.totalRules ?? 0;
-  const staticTotalPool = staticUsed + (quotas.availableStaticRules ?? 0);
+  const freeStatic = typeof quotas?.availableStaticRules === 'number' ? quotas.availableStaticRules : null;
+  const staticTotalPool = staticUsed + (freeStatic ?? 0);
   const staticPct = staticTotalPool > 0 ? (staticUsed / staticTotalPool) * 100 : 0;
 
-  const dynUsed = quotas.dynamicRulesCount ?? 0;
-  const dynMax = quotas.maxDynamicRules ?? 30000;
+  const dynUsed = quotas?.dynamicRulesCount ?? 0;
+  const dynMax = quotas?.maxDynamicRules ?? 30000;
   const dynPct = dynMax > 0 ? (dynUsed / dynMax) * 100 : 0;
+  const freeText = freeStatic !== null ? `${freeStatic.toLocaleString()} free` : 'free count unavailable';
+  const platformTag = quotas?.platformLabel ? `${quotas.platformLabel} · ` : '';
+  const guaranteedText = typeof quotas?.guaranteedStaticRules === 'number'
+    ? quotas.guaranteedStaticRules.toLocaleString()
+    : '30,000';
 
   quotasGrid.append(
     makeBarRow(
-      `Static Rules (${quotas.enabledRulesets.join(', ') || 'none'})`,
-      `${staticUsed.toLocaleString()} used · ${quotas.availableStaticRules.toLocaleString()} free (guaranteed min: ${quotas.guaranteedStaticRules.toLocaleString()})`,
+      `Static Rules (${platformTag}${quotas?.enabledRulesets?.join(', ') || 'none'})`,
+      `${staticUsed.toLocaleString()} used · ${freeText} (guaranteed min: ${guaranteedText})`,
       staticPct,
     ),
     makeBarRow(
@@ -880,6 +886,21 @@ function applyPayload(data) {
   renderSitePolicies(data.settings.sitePolicies);
   renderHostMatrixRules(data.settings.hostMatrix);
   renderQuotas(data.meta, data.quotas);
+
+  const caps = data.capabilities;
+  if (caps) {
+    if (caps.dnrMatchTester === false && testRunBtn && testOutput) {
+      testRunBtn.disabled = true;
+      testOutput.textContent = caps.dnrFeedbackNote || 'URL Match Tester requires Chrome Developer Mode.';
+    } else if (testRunBtn) {
+      testRunBtn.disabled = false;
+    }
+    if (syncPushBtn && syncPullBtn) {
+      const syncSupported = caps.chromeSync !== false;
+      syncPushBtn.disabled = !syncSupported;
+      syncPullBtn.disabled = !syncSupported;
+    }
+  }
 }
 
 async function loadOptions() {
@@ -1193,9 +1214,14 @@ async function runUrlMatchTest() {
       resourceType: testTypeSelect.value,
       initiator: testInitiatorInput.value.trim() || undefined,
     });
-    testOutput.textContent = res.matchedRules.length === 0
+    if (res.supported === false) {
+      testOutput.textContent = res.reason || 'URL Match Tester is unavailable in this browser target.';
+      return;
+    }
+    const matched = res.matchedRules ?? [];
+    testOutput.textContent = matched.length === 0
       ? 'No DNR rules matched this request.'
-      : JSON.stringify(res.matchedRules, null, 2);
+      : JSON.stringify(matched, null, 2);
   } catch (err) {
     testOutput.textContent = `Error: ${err.message}`;
   }

@@ -1,6 +1,6 @@
 {
   "name": "shadow-blocker",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "type": "module",
   "license": "MIT",
@@ -18,6 +18,9 @@
     "fetch-lists": "node build/fetch-lists.mjs",
     "build-rules": "node build/compile-rules.mjs",
     "build-dist": "node build/pack-dist.mjs",
+    "build-chrome": "node build/pack-dist.mjs --target=chrome",
+    "build-cws": "node build/pack-dist.mjs --target=chrome-cws",
+    "build-firefox": "node build/pack-dist.mjs --target=firefox",
     "build-compact": "node build/compile-rules.mjs --compact && node build/pack-dist.mjs",
     "package-release": "node build/package-release.mjs",
     "update-rules": "npm run fetch-lists && npm run build-rules && npm run build-dist",

@@ -1,0 +1,15 @@
+{
+  "extraPermissions": [
+    "declarativeNetRequestFeedback",
+    "contentSettings"
+  ],
+  "cwsStripPermissions": [
+    "declarativeNetRequestFeedback"
+  ],
+  "manifestOverrides": {
+    "background": {
+      "service_worker": "src/background/service-worker.js",
+      "type": "module"
+    }
+  }
+}

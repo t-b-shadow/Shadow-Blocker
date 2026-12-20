@@ -23,13 +23,21 @@ jobs:
         run: npm ci
 
       - name: Syntax check JS and MJS files
-        run: find src build tests -type f \( -name '*.js' -o -name '*.mjs' \) -print0 | xargs -0 -n1 node --check
+        run: find src chrome firefox build tests -type f \( -name '*.js' -o -name '*.mjs' \) -print0 | xargs -0 -n1 node --check
 
       - name: Run test suite
         run: npm test
 
-      - name: Build unpacked extension (dist/)
-        run: npm run build-dist
+      - name: Build Chrome, Chrome Web Store & Firefox targets
+        run: node build/pack-dist.mjs --target=all
 
-      - name: Verify dist/manifest.json
-        run: node -e "const m=JSON.parse(require('fs').readFileSync('dist/manifest.json','utf8')); if(m.manifest_version!==3) process.exit(1); console.log('Verified manifest v'+m.version);"
+      - name: Verify generated manifests
+        run: |
+          node -e "
+            const fs = require('fs');
+            for (const target of ['chrome', 'chrome-cws', 'firefox']) {
+              const m = JSON.parse(fs.readFileSync('dist/' + target + '/manifest.json', 'utf8'));
+              if (m.manifest_version !== 3) process.exit(1);
+              console.log('Verified', target, 'manifest v' + m.version);
+            }
+          "

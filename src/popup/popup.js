@@ -34,14 +34,16 @@ function sendMessage(payload) {
   return chrome.runtime.sendMessage(payload);
 }
 
-function renderMatchedLogs(matches) {
+function renderMatchedLogs(matches, capabilities = null) {
   logCountEl.textContent = String(matches.length);
   logListEl.textContent = '';
 
   if (matches.length === 0) {
     const empty = document.createElement('p');
     empty.className = 'empty-note';
-    empty.textContent = 'No requests matched on this tab yet.';
+    empty.textContent = capabilities && !capabilities.dnrDebugFeedback
+      ? (capabilities.dnrFeedbackNote || 'Popup blocks appear here; live DNR match log requires Chrome Developer Mode.')
+      : 'No requests matched on this tab yet.';
     logListEl.appendChild(empty);
     return;
   }
@@ -176,14 +178,14 @@ async function collectLoadedThirdPartyHosts(activeTab) {
 
 function renderState(state) {
   currentState = state;
-  const { settings, activeTab, siteAllowlisted, siteSessionPaused, blockedCount, recentMatches, meta, sitePolicy } = state;
+  const { settings, activeTab, siteAllowlisted, siteSessionPaused, blockedCount, recentMatches, meta, sitePolicy, capabilities } = state;
 
   globalToggle.checked = settings.enabledGlobal;
 
   if (meta?.totalRules) {
-    totalRulesMeta.textContent = `${meta.totalRules.toLocaleString()} DNR rules active`;
+    totalRulesMeta.textContent = `${meta.totalRules.toLocaleString()} DNR rules${meta.compactMode ? ' (compact)' : ''}`;
   } else {
-    totalRulesMeta.textContent = 'Developer Mode active';
+    totalRulesMeta.textContent = capabilities?.platformLabel || 'MV3 Engine active';
   }
 
   for (const toggle of rulesetToggles) {
@@ -203,8 +205,13 @@ function renderState(state) {
   const policyDisabled = !isWebPage || !settings.enabledGlobal || effectivelyPaused;
   for (const btn of policyButtons) {
     const key = btn.dataset.policy;
+    const unsupportedJs = key === 'blockJavascript' && capabilities && capabilities.jsSiteBlocking === false;
+    btn.hidden = Boolean(unsupportedJs);
     const isActive = Boolean(sitePolicy?.[key]);
-    btn.disabled = policyDisabled;
+    btn.disabled = policyDisabled || unsupportedJs;
+    if (unsupportedJs && capabilities.jsSiteBlockingNote) {
+      btn.title = capabilities.jsSiteBlockingNote;
+    }
     btn.classList.toggle('is-active', isActive);
     btn.setAttribute('aria-pressed', String(isActive));
   }
@@ -231,7 +238,7 @@ function renderState(state) {
     const synced = writeLocalLifetimeStats(state.stats);
     lifetimeCountEl.textContent = (synced.totalBlocked ?? 0).toLocaleString();
   }
-  renderMatchedLogs(recentMatches ?? []);
+  renderMatchedLogs(recentMatches ?? [], capabilities);
   renderHostMatrix(state);
 }
 

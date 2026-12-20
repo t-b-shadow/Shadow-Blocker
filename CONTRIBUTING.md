@@ -18,21 +18,20 @@ git clone https://github.com/t-b-shadow/Shadow-Blocker.git
 cd Shadow-Blocker
 npm install
 
-# 2. Assemble the clean unpacked extension in dist/
+# 2. Assemble Chrome & Firefox builds in dist/
 npm run build-dist
 
-# 3. Run the automated test suite (11 suites)
+# 3. Run the automated test suite (12 suites)
 npm test
 ```
 
 > **Note:** Compiled filter rulesets in `rulesets/` are committed so `npm run build-dist` and `npm test` work offline right after cloning. Only run `npm run fetch-lists` (or `npm run update-rules`) when intentionally refreshing upstream lists into `.cache/lists/`.
 
-### Loading in Chrome
+### Loading in Chrome & Firefox
 
-1. Open `chrome://extensions`.
-2. Toggle **Developer mode** ON.
-3. Click **Load unpacked** and select the **`dist/`** directory (never load the repo root directly so Chrome skips `node_modules/`, `.cache/`, `build/`, and `tests/`).
-4. After making edits under `src/`, run `npm run build-dist` and click **Reload** on Shadow Blocker in `chrome://extensions`.
+1. **Chrome:** Open `chrome://extensions`, enable **Developer mode**, click **Load unpacked**, and select **`dist/chrome/`** (never load the repo root directly).
+2. **Firefox:** Open `about:debugging#/runtime/this-firefox`, click **Load Temporary Add-on...**, and select **`dist/firefox/manifest.json`**.
+3. After making edits under `src/`, `chrome/`, or `firefox/`, run `npm run build-dist` and reload the extension in the browser.
 
 ---
 
@@ -41,10 +40,11 @@ npm test
 | Command | Purpose |
 | :--- | :--- |
 | `npm test` | Run all Node unit & VM tests in `tests/shadow-blocker.test.mjs` |
-| `npm run build-dist` | Copy extension files into clean `dist/` |
+| `npm run build-dist` | Build Chrome (`dist/chrome/`) & Firefox (`dist/firefox/`) targets |
+| `npm run build-cws` | Build Chrome Web Store target (`dist/chrome-cws/`) |
 | `npm run build-compact` | Compile `< 30k` compact static ruleset build + pack `dist/` (requires `.cache/lists/`) |
 | `npm run update-rules` | Fetch fresh upstream lists, recompile `rulesets/`, and rebuild `dist/` |
-| `npm run package-release` | Build both full & compact release `.zip` bundles + `SHA256SUMS.txt` in `release/` |
+| `npm run package-release` | Build Chrome Dev, Chrome CWS & Firefox release `.zip` bundles + `SHA256SUMS.txt` in `release/` |
 
 ---
 
@@ -56,7 +56,7 @@ npm test
 - **Verify before opening a PR:**
   1. Ensure `npm test` passes completely (`pass 11, fail 0`).
   2. Run `node --check` on modified JavaScript files.
-  3. Smoke-test your change inside Chrome with `dist/` loaded unpacked.
+  3. Smoke-test your change in Chrome (`dist/chrome/`) and/or Firefox (`dist/firefox/`).
 
 ---
 

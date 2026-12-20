@@ -263,6 +263,11 @@ async function refreshAudit() {
     statePillEl.textContent = 'Shields Active';
   }
 
+  if (res.capabilities && !res.capabilities.dnrDebugFeedback && !streamPaused && streamStatusEl) {
+    streamStatusEl.textContent = 'Cosmetic + Popup';
+    streamStatusEl.title = res.capabilities.dnrFeedbackNote || 'Live DNR network logs require Chrome Developer Mode.';
+  }
+
   cosmeticRows = await auditCosmeticMatches(res.cosmetic);
   renderRows();
 }

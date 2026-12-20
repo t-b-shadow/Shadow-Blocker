@@ -6,6 +6,26 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ---
 
+## [1.1.0] - 2026-12-20
+
+Cross-browser refactor supporting both **Google Chrome MV3** and **Mozilla Firefox MV3** (`>= 128`) from a shared codebase (`root` + `chrome/` + `firefox/`).
+
+### Added
+- **Cross-Browser Platform Architecture:**
+  - Canonical [manifest.common.json](manifest.common.json) merged cleanly per target via `build/manifest-builder.mjs` into `dist/chrome/`, `dist/chrome-cws/`, and `dist/firefox/`.
+  - Chrome target (`chrome/manifest.json`, `chrome/platform.js`) supporting `service_worker`, `contentSettings` per-site JavaScript toggle, `declarativeNetRequestFeedback` debug streaming, URL Match Tester, and `30,000` dynamic rule quota (with `--target=chrome-cws` stripping debug feedback permission).
+  - Firefox target (`firefox/manifest.json`, `firefox/platform.js`) with `browser_specific_settings.gecko`, `background.scripts` (`type: "module"`), `data_collection_permissions`, Promise/callback `privacy` WebRTC handling, and safe fallbacks for Chrome-only APIs.
+  - Platform abstraction bridge (`src/platform/index.js`, `src/platform/target.js`) replaced per build target inside `dist/<browser>/src/platform/target.js`.
+- **Dynamic Quota & Documentation Additions:**
+  - Priority-preserving `capDynamicRules` in `src/background/dynamic-rules.js` automatically enforcing Firefox's `5,000` dynamic DNR ceiling without dropping high-priority allowlists, Host Matrix, Site Policies, or user rules.
+  - [PRIVACY.md](PRIVACY.md) store compliance disclosure and 12th cross-browser test suite in `tests/shadow-blocker.test.mjs`.
+
+### Changed
+- **Capability-Aware UI & Developer Tooling:** Popup (`No JS` pill & log hint), Options (`renderQuotas` null-safe capacity display, URL Match Tester fallback, Sync controls), and DevTools panel dynamically adapt to `capabilities` reported by the background platform layer.
+- **Multi-Target Build, CI & Release Packaging:** Updated `build/pack-dist.mjs`, `build/package-release.mjs`, `.github/workflows/ci.yml`, `.github/workflows/release.yml`, `README.md`, and `CONTRIBUTING.md` to emit `chrome-dev`, `chrome-cws`, `firefox-full`, and `firefox-compact` artifacts.
+
+---
+
 ## [1.0.0] - 2026-12-19
 
 First public open-source release of **Shadow Blocker** (Chrome Manifest V3).
