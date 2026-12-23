@@ -26,3 +26,4 @@ export const syncExtensionActionOptions = active.syncExtensionActionOptions;
 export const testUrlMatchOutcome = active.testUrlMatchOutcome;
 export const getMatchedRulesCountForTab = active.getMatchedRulesCountForTab;
 export const registerDnrDebugListener = active.registerDnrDebugListener;
+export const syncTabBadge = active.syncTabBadge;

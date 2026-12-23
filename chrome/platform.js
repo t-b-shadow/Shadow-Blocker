@@ -1,6 +1,7 @@
 export const PLATFORM_ID = 'chrome';
 export const PLATFORM_LABEL = 'Google Chrome';
 export const DEFAULT_MAX_DYNAMIC_RULES = 30000;
+export const MAX_STATIC_RULES_TOTAL = 330000;
 export const UNSUPPORTED_DNR_RESOURCE_TYPES = [];
 
 async function callCompat(ext, targetObj, method, ...args) {
@@ -110,4 +111,8 @@ export function registerDnrDebugListener(ext, listener) {
   if (!api || typeof api.addListener !== 'function') return false;
   api.addListener(listener);
   return true;
+}
+
+export async function syncTabBadge() {
+  return false;
 }

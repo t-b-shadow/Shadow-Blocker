@@ -4,6 +4,7 @@ import {
 } from '../background/lifetime-store.js';
 
 const globalToggle = document.getElementById('global-toggle');
+const platformBadgeEl = document.getElementById('platform-badge');
 const totalRulesMeta = document.getElementById('total-rules-meta');
 const siteHostname = document.getElementById('site-hostname');
 const sessionToggleBtn = document.getElementById('session-toggle-btn');
@@ -181,6 +182,12 @@ function renderState(state) {
   const { settings, activeTab, siteAllowlisted, siteSessionPaused, blockedCount, recentMatches, meta, sitePolicy, capabilities } = state;
 
   globalToggle.checked = settings.enabledGlobal;
+
+  if (platformBadgeEl && capabilities) {
+    platformBadgeEl.textContent = capabilities.dnrDebugFeedback
+      ? 'DEV'
+      : (capabilities.platform === 'firefox' ? 'FF MV3' : 'MV3');
+  }
 
   if (meta?.totalRules) {
     totalRulesMeta.textContent = `${meta.totalRules.toLocaleString()} DNR rules${meta.compactMode ? ' (compact)' : ''}`;

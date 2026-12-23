@@ -5,9 +5,21 @@ import {
   buildTargetManifest,
   resolvePlatformDirName,
 } from './manifest-builder.mjs';
+import {
+  COMPACT_RULE_BUDGETS,
+  expandAndTrimSecurityRules,
+  loadCachedDomainConsensusMap,
+  trimRulesForCompactBudget,
+} from './compile-rules.mjs';
 import { sanitizeDnrRulesForPlatform } from '../src/background/filter-utils.js';
-import { UNSUPPORTED_DNR_RESOURCE_TYPES as CHROME_UNSUPPORTED_TYPES } from '../chrome/platform.js';
-import { UNSUPPORTED_DNR_RESOURCE_TYPES as FIREFOX_UNSUPPORTED_TYPES } from '../firefox/platform.js';
+import {
+  MAX_STATIC_RULES_TOTAL as CHROME_MAX_STATIC_RULES,
+  UNSUPPORTED_DNR_RESOURCE_TYPES as CHROME_UNSUPPORTED_TYPES,
+} from '../chrome/platform.js';
+import {
+  MAX_STATIC_RULES_TOTAL as FIREFOX_MAX_STATIC_RULES,
+  UNSUPPORTED_DNR_RESOURCE_TYPES as FIREFOX_UNSUPPORTED_TYPES,
+} from '../firefox/platform.js';
 
 const ROOT_DIR = path.resolve(import.meta.dirname, '..');
 const DIST_ROOT = path.join(ROOT_DIR, 'dist');
@@ -18,6 +30,11 @@ const FIREFOX_MAX_JSON_BYTES = 4_000_000; // Strictly below AMO addons-linter 5 
 function getUnsupportedResourceTypesForPlatform(platformDir) {
   if (platformDir === 'firefox') return FIREFOX_UNSUPPORTED_TYPES;
   return CHROME_UNSUPPORTED_TYPES;
+}
+
+function getMaxStaticRulesForPlatform(platformDir) {
+  if (platformDir === 'firefox') return FIREFOX_MAX_STATIC_RULES;
+  return CHROME_MAX_STATIC_RULES;
 }
 
 function splitRulesByByteBudget(rules, maxBytes) {
@@ -44,24 +61,40 @@ function splitRulesByByteBudget(rules, maxBytes) {
 
 async function prepareTargetRulesets(outDir, platformDir) {
   const unsupportedTypes = getUnsupportedResourceTypesForPlatform(platformDir);
-  const shardByBytes = platformDir === 'firefox';
-  if ((!Array.isArray(unsupportedTypes) || unsupportedTypes.length === 0) && !shardByBytes) {
-    return null;
-  }
+  const maxStaticRules = getMaxStaticRulesForPlatform(platformDir);
+  const isFirefox = platformDir === 'firefox';
 
   const rulesetsDir = path.join(outDir, 'rulesets');
   const metaPath = path.join(rulesetsDir, 'meta.json');
   const meta = JSON.parse(await fs.readFile(metaPath, 'utf8'));
-  let totalRules = 0;
-  const manifestRuleResources = [];
 
+  const sanitizedByName = {};
+  let rawTotal = 0;
   for (const name of STATIC_RULESET_FILES) {
     const filePath = path.join(rulesetsDir, `${name}.json`);
     const rawRules = JSON.parse(await fs.readFile(filePath, 'utf8'));
     const sanitized = sanitizeDnrRulesForPlatform(rawRules, unsupportedTypes);
+    sanitizedByName[name] = sanitized;
+    rawTotal += sanitized.length;
+  }
 
-    if (shardByBytes) {
-      const chunks = splitRulesByByteBudget(sanitized, FIREFOX_MAX_JSON_BYTES);
+  // Firefox Gecko currently enforces GUARANTEED_MINIMUM_STATIC_RULES (30,000) across all
+  // enabled rulesets combined; keep Firefox builds cleanly <= 30,000 so ads/privacy never drop.
+  const needsCompactBudget = isFirefox && rawTotal > maxStaticRules;
+  const consensusMap = needsCompactBudget ? await loadCachedDomainConsensusMap() : null;
+  let totalRules = 0;
+  const manifestRuleResources = [];
+
+  for (const name of STATIC_RULESET_FILES) {
+    let finalRules = sanitizedByName[name];
+    if (needsCompactBudget && COMPACT_RULE_BUDGETS[name]) {
+      finalRules = name === 'security'
+        ? expandAndTrimSecurityRules(finalRules, COMPACT_RULE_BUDGETS[name], consensusMap)
+        : trimRulesForCompactBudget(finalRules, COMPACT_RULE_BUDGETS[name], [], consensusMap);
+    }
+
+    if (isFirefox) {
+      const chunks = splitRulesByByteBudget(finalRules, FIREFOX_MAX_JSON_BYTES);
       for (let i = 0; i < chunks.length; i += 1) {
         const shardId = i === 0 ? name : `${name}_${i + 1}`;
         const shardRelPath = `rulesets/${shardId}.json`;
@@ -72,23 +105,26 @@ async function prepareTargetRulesets(outDir, platformDir) {
           path: shardRelPath,
         });
       }
-    } else {
-      await fs.writeFile(filePath, JSON.stringify(sanitized));
+    } else if (unsupportedTypes.length > 0) {
+      await fs.writeFile(path.join(rulesetsDir, `${name}.json`), JSON.stringify(finalRules));
     }
 
     if (meta.rulesets?.[name]) {
-      meta.rulesets[name].rules = sanitized.length;
+      meta.rulesets[name].rules = finalRules.length;
     }
-    totalRules += sanitized.length;
+    totalRules += finalRules.length;
   }
 
   meta.totalRules = totalRules;
+  if (needsCompactBudget) {
+    meta.compactMode = true;
+  }
   await fs.writeFile(metaPath, `${JSON.stringify(meta, null, 2)}\n`, 'utf8');
 
-  if (shardByBytes && manifestRuleResources.length > 10) {
+  if (isFirefox && manifestRuleResources.length > 10) {
     throw new Error(`Sharded rulesets (${manifestRuleResources.length}) exceed MV3 10-enabled-rulesets limit`);
   }
-  return shardByBytes ? manifestRuleResources : null;
+  return isFirefox ? manifestRuleResources : null;
 }
 
 export async function buildTargetDist(target) {

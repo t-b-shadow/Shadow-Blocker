@@ -6,6 +6,32 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ---
 
+## [1.1.2] - 2026-12-23
+
+Firefox coverage upgrade, consensus-ranked compact rule compiler (`29,897 <= 30,000`), live Firefox DNR telemetry/badge counters, and OFF-state badge fixes.
+
+### Added
+- **Expanded Ad, Analytics, Social, OEM, CMP, Email & Affiliate Coverage (`build/sources.json`, `THIRD_PARTY_NOTICES.md`):**
+  - Added **uAssets Filters**, **uAssets Privacy**, **AdGuard Mobile Ads**, **AdGuard Tracking Protection**, **HaGeZi Multi Light**, **AdGuard Cookie Notices**, and **AdGuard Social Media** (`62,886` ads, `98,000` privacy, `4,536` annoyances, `73,395` security, `21` redirects = `238,838` total compiled rules in Chrome builds).
+  - Added curated third-party-only DNR fallback rules in `build/compile-rules.mjs` for verified upstream gaps (`ads.tritondigital.com`, `admob.googleapis.com`, `ironsource.mobi`, `ads.huawei.com`, `ngfts.lge.com`, `smartclip.com`, `dai.google.com`, `tkqlhce.com`, `snap.licdn.com`, `tagmanager.google.com`, `app.posthog.com`, `eu.posthog.com`, `rudderstack.com`, `xp.apple.com`, `pi.pardot.com`, `pixel.mailchimp.com`, `click.mailchimp.com`, `t.yesware.com`, `cdn.dynamicyield.com`, `clientstream.launchdarkly.com`, `firebase-settings.crashlytics.com`, `browser.sentry-cdn.com`, `static.klaviyo.com`, `a.klaviyo.com`, `vk.com/rtrg`, `widgets.pinterest.com`, `fundingchoicesmessages.google.com`, `api.onesignal.com`).
+- **Live Firefox Block Counters, Toolbar Badge & Dashboard Stats (`firefox/manifest.json`, `firefox/platform.js`, `src/background/service-worker.js`):**
+  - Added read-only `webRequest` permission (`onBeforeRedirect` + `onErrorOccurred` for `NS_ERROR_ABORT`, without `webRequestBlocking`) paired with local ruleset matching to power real-time `This tab` counters, Lifetime Dashboard stats, Developer Match Logs, and per-tab `syncTabBadge()` toolbar badges in Firefox MV3.
+
+### Changed
+- **Consensus-Ranked Compact Budget & Firefox 30k Static Quota (`build/compile-rules.mjs`, `build/pack-dist.mjs`, `build/package-release.mjs`):**
+  - Added multi-list `buildDomainConsensusMap()` scoring in `scoreRuleForCompactBudget()`, bounded narrow/`firstParty`/site-specific `allow` exceptions so they cannot crowd out blocking rules, and added `expandAndTrimSecurityRules()` so `security` pairs subresource malware blocks with `main_frame` warning redirects.
+  - Rebalanced Firefox's `<= 30,000` static DNR budget to `29,897` rules (`10,500` ads, `15,500` privacy, `2,900` annoyances, `976` security, `21` redirects, `< 2 MB` per JSON file), preserving `130/130` safe missed ad/tracker/CMP/OEM/affiliate domains between full Chrome and compact Firefox.
+- **Privacy Policy (`PRIVACY.md`):**
+  - Documented Firefox's read-only `webRequest` permission used solely for in-browser local telemetry.
+
+### Fixed
+- **Stuck `OFF` Toolbar Badge (`configureBadge`, `TOGGLE_GLOBAL`):**
+  - Always clears/resets the `'OFF'` badge text before re-applying badge options when protection is re-enabled, syncs open tabs cleanly on toggle, and guards `syncAllRulesWithChrome` / `syncEnabledStaticRulesets` (`Promise.allSettled` + per-ruleset fallback).
+- **Popup Platform Pill (`src/popup/`):**
+  - Updated `#platform-badge` dynamically (`DEV` in Chrome Developer Mode, `FF MV3` in Firefox, `MV3` in CWS).
+
+---
+
 ## [1.1.1] - 2026-12-20
 
 Firefox MV3 & AMO validation fixes on top of `v1.1.0`.

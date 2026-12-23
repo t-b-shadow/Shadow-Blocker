@@ -39,3 +39,7 @@ export async function getMatchedRulesCountForTab(tabId, ext = getExt()) {
 export function registerDnrDebugListener(listener, ext = getExt()) {
   return target.registerDnrDebugListener(ext, listener);
 }
+
+export async function syncTabBadge(tabId, count, settings, ext = getExt()) {
+  return target.syncTabBadge(ext, tabId, count, settings);
+}

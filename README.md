@@ -1,8 +1,8 @@
 # Shadow Blocker
 
-A fast, privacy-first **Chrome Manifest V3** ad, tracker, cookie-banner, and YouTube ad blocker built for local development and power users in **Developer Mode**.
+A fast, privacy-first **Manifest V3** ad, tracker, cookie-banner, and YouTube ad blocker for **Google Chrome** and **Mozilla Firefox**.
 
-Shadow Blocker runs natively on Chrome's `declarativeNetRequest` engine with pre-compiled open-source filter lists, zero Acceptable Ads whitelisting, local no-op redirect stubs, domain-aware cosmetic hiding with `#@#` exception support, a stealth YouTube player/feed blocker, and an interactive Shadow-DOM Element Picker.
+Shadow Blocker runs natively on `declarativeNetRequest` with pre-compiled open-source filter lists, zero Acceptable Ads whitelisting, local no-op redirect stubs, domain-aware cosmetic hiding with `#@#` exception support, a stealth YouTube player/feed blocker, live blocking telemetry, and an interactive Shadow-DOM Element Zapper & Picker.
 
 ---
 
@@ -10,7 +10,7 @@ Shadow Blocker runs natively on Chrome's `declarativeNetRequest` engine with pre
 
 ```text
 ┌────────────────────────────────────────────────────────────────────────────┐
-│                           Chrome Browser Stack                             │
+│                   Browser Extension Stack (Chrome & Firefox)               │
 │                                                                            │
 │  1. Network Layer (C++ declarativeNetRequest)                              │
 │     • Priority 10,000,000 : Dynamic allowlists & session security bypass   │
@@ -22,7 +22,7 @@ Shadow Blocker runs natively on Chrome's `declarativeNetRequest` engine with pre
 │     • Priority  1,400,000 : DNR modifyHeaders tracking, Referer & 3p ETag  │
 │     • Priority    600,000 : Live uAssets quick-fixes network hotfixes      │
 │     • Priority    500,000 : Security main_frame warning & subscriptions    │
-│     • Priority  1–1.001M  : Static compiled lists (full ~191k or --compact)│
+│     • Priority  1–1.001M  : Static compiled lists (full ~239k or --compact)│
 │                                                                            │
 │  2. Page & Browser Policy Layer (document_start / contentSettings / privacy)│
 │     • chrome.scripting    : cosmetic-ads.css, annoyances, scriptlets-bundle│
@@ -35,9 +35,9 @@ Shadow Blocker runs natively on Chrome's `declarativeNetRequest` engine with pre
 │     • youtube-dom.js      : Sponsored badge hide, buffered skip/seek guard │
 │                                                                            │
 │  3. Control, Host Matrix, Picker & DevTools Layer                          │
-│     • service-worker.js   : Settings sync, commands, alarms, WebRTC/JS APIs│
+│     • service-worker.js   : Settings sync, commands, alarms, telemetry APIs│
 │     • zapper.js / picker.js: 1-click Element Zapper & permanent Picker     │
-│     • devtools/panel.html : Chrome DevTools F12 live tracker & cosmetic audit│
+│     • devtools/panel.html : DevTools F12 live tracker & cosmetic audit     │
 │     • popup / options     : 3p Host Matrix, site modes, sync, 5-tab panel  │
 └────────────────────────────────────────────────────────────────────────────┘
 ```
@@ -48,7 +48,7 @@ Shadow Blocker runs natively on Chrome's `declarativeNetRequest` engine with pre
 
 ### 1. Filter Compilation & Validation (`build/fetch-lists.mjs`, `build/compile-rules.mjs`)
 - **Upstream List Fetching (`fetch-lists.mjs`):** Downloads raw filter lists into `.cache/lists/` with timeout guards and `--offline` cached fallback.
-- **DNR Compilation (`compile-rules.mjs`):** Uses `@adguard/dnr-converter` (`FilterConverter`) with `resourcesPath: '/resources'` to translate *EasyList*, *Peter Lowe*, *EasyPrivacy*, *uAssets Quick Fixes*, *EasyList Cookie*, *Fanboy Notifications*, *URLHaus Malware*, *Phishing Filter*, and *NoCoin* into Chrome MV3 JSON rulesets (`ads`: `1+`, `privacy`: `100,001+`, `annoyances`: `200,001+`, `redirects`: `300,001+`, `security`: `400,001+`) within Chrome's `1,000` regex-rule cap. Supports `--compact` (`npm run build-compact`) to cap static rules under Chrome's `30,000` guaranteed floor for multi-blocker profiles.
+- **DNR Compilation (`compile-rules.mjs`):** Uses `@adguard/dnr-converter` (`FilterConverter`) with `resourcesPath: '/resources'` to translate *EasyList*, *Peter Lowe*, *uAssets Quick Fixes*, *uAssets Filters*, *AdGuard Mobile Ads*, *EasyPrivacy*, *uAssets Privacy*, *AdGuard Tracking Protection*, *HaGeZi Multi Light*, *EasyList Cookie*, *Fanboy Notifications*, *AdGuard Cookie Notices*, *AdGuard Social Media*, *URLHaus Malware*, *Phishing Filter*, and *NoCoin* into Chrome MV3 JSON rulesets (`ads`: `1+`, `privacy`: `100,001+`, `annoyances`: `200,001+`, `redirects`: `300,001+`, `security`: `400,001+`) within Chrome's `1,000` regex-rule cap. Supports `--compact` (`npm run build-compact`) with `buildDomainConsensusMap()` + `scoreRuleForCompactBudget()` ranking and `expandAndTrimSecurityRules()` to pack high-signal rules under the `30,000` guaranteed static floor.
 - **Cosmetic, Procedural & Scriptlet Compilation (`extractCosmeticRules`, `extractProceduralRules`, `extractAndBundleScriptlets`):**
   - Parses standard CSS rules (`>`, `:has(...)`) with `@adguard/agtree` (`CosmeticRuleParser`), splitting `#@#` domain-contested generic rules into `conditionalGeneric`.
   - Uses shared [procedural-parser.js](src/background/procedural-parser.js) to parse `#?#` and extended cosmetic rules (`:has-text()`, `:-abp-contains()`, `:has(...:has-text(...))`, `:upward()`, `:matches-css()`, `:style()`, `:remove-attr()`, `:remove()`) plus curated social/shopping Sponsored rules (`x.com`, `linkedin.com`, `reddit.com`, `facebook.com`, `amazon.com`) into `rulesets/procedural-rules.json`.
@@ -113,17 +113,17 @@ Because YouTube aggressively checks for adblock side effects (`net::ERR_BLOCKED_
 
 | Ruleset | Compiled Rules | Regex Rules | Source Lists |
 | :--- | ---: | ---: | :--- |
-| `ads` | 58,761 | 0 | EasyList + Peter Lowe + uAssets Quick Fixes |
-| `privacy` | 57,052 | 0 | EasyPrivacy |
-| `annoyances` | 2,513 | 0 | EasyList Cookie (Fanboy Cookie Monster) + Fanboy Notifications |
-| `security` | 73,489 | 0 | URLHaus Malware + Phishing Filter + NoCoin (+ `main_frame` warning redirects) |
+| `ads` | 62,886 | 0 | EasyList + Peter Lowe + uAssets Quick Fixes + uAssets Filters + AdGuard Mobile Ads |
+| `privacy` | 98,000 | 0 | EasyPrivacy + uAssets Privacy + AdGuard Tracking Protection + HaGeZi Multi Light |
+| `annoyances` | 4,536 | 0 | EasyList Cookie (Fanboy Cookie Monster) + Fanboy Notifications + AdGuard Cookie Notices + AdGuard Social Media |
+| `security` | 73,395 | 0 | URLHaus Malware + Phishing Filter + NoCoin (+ `main_frame` warning redirects) |
 | `redirects` | 21 | 0 | Curated SDK & YouTube anti-detection redirects (`ad_status.js`, `ad_break`, `get_midroll_info`, `pagead`, `qoe`, `adsbygoogle`, `gpt`, `ima3`, `analytics`) |
-| **Total** | **191,836** | **0** | All within Chrome's 330k static pool & 1k regex cap |
+| **Total** | **238,838** | **0** | All within Chrome's 330k static pool & 1k regex cap (`29,897` in `--compact` / Firefox) |
 
-- **Cosmetic Index:** `13,330` generic ad selectors, `15,313` generic annoyance selectors, `314` conditional ad selectors, `231` conditional annoyance selectors, and `26,615` domain entries.
-- **Procedural Index:** `370` parsed procedural rules across `371` domains in `rulesets/procedural-rules.json`.
-- **Scriptlet Bundle:** `840` compiled scriptlet calls (`28` unique `@adguard/scriptlets` functions across `505` domains) in `rulesets/scriptlets-bundle.js`.
-- **Redirect Stubs:** `17` files synced in `resources/` (`16` `@adguard/scriptlets` stubs + `youtube-ad-status.js`).
+- **Cosmetic Index:** `13,397` generic ad selectors, `16,232` generic annoyance selectors, `343` conditional ad selectors, `826` conditional annoyance selectors, and `48,563` domain entries.
+- **Procedural Index:** `1,528` parsed procedural rules across `1,480` domains in `rulesets/procedural-rules.json`.
+- **Scriptlet Bundle:** `14,974` compiled scriptlet calls (`91` unique `@adguard/scriptlets` functions across `9,162` domains) in `rulesets/scriptlets-bundle.js`.
+- **Redirect Stubs:** `30` files synced in `resources/` (AdGuard `@adguard/scriptlets` stubs + `youtube-ad-status.js`).
 
 ---
 
@@ -135,10 +135,10 @@ shadow_blocker/                     # ROOT (Shared core, rulesets, UI, tests & b
 ├── package.json                    # Multi-target build, list-update, release, and test scripts
 ├── chrome/
 │   ├── manifest.json               # Chrome overlay (service_worker, contentSettings, dev/CWS permissions)
-│   └── platform.js                 # Chrome runtime adapter (contentSettings, DNR match log, URL tester, 30k cap)
+│   └── platform.js                 # Chrome runtime adapter (contentSettings, DNR match log, URL tester, 30k dynamic cap)
 ├── firefox/
-│   ├── manifest.json               # Firefox MV3 overlay (gecko ID, background.scripts, data_collection_permissions)
-│   └── platform.js                 # Firefox runtime adapter (browser/chrome WebRTC bridge, 5k dynamic cap, UI fallbacks)
+│   ├── manifest.json               # Firefox MV3 overlay (gecko ID, background.scripts, webRequest, data_collection_permissions)
+│   └── platform.js                 # Firefox runtime adapter (read-only webRequest DNR counters, syncTabBadge, WebRTC bridge, 5k dynamic cap)
 ├── build/
 │   ├── sources.json                # Upstream filter list URLs and rule budgets
 │   ├── manifest-builder.mjs        # Merges manifest.common.json + chrome/ or firefox/ (+ chrome-cws)
@@ -183,7 +183,7 @@ shadow_blocker/                     # ROOT (Shared core, rulesets, UI, tests & b
 
 ### Prerequisites
 - **Node.js** `>= 22` (tested on `v26.15.0`)
-- **Google Chrome** and/or **Mozilla Firefox** (`>= 128`)
+- **Google Chrome** and/or **Mozilla Firefox** (`>= 140` desktop, `>= 142` Android)
 
 ### 1. Install Dependencies & Build Both Browser Targets
 
@@ -225,7 +225,7 @@ npm run update-rules
 | `npm run build-cws` | Builds Chrome Web Store target (without `declarativeNetRequestFeedback`) at `dist/chrome-cws/`. |
 | `npm run build-firefox` | Builds Firefox MV3 target at `dist/firefox/`. |
 | `npm run build-compact` | Compiles `< 30k` guaranteed-static rules (`--compact`) and packs `dist/chrome/` + `dist/firefox/`. |
-| `npm run package-release` | Creates Chrome Dev, Chrome CWS, Firefox Full & Firefox Compact `.zip` bundles + `SHA256SUMS.txt` inside `release/`. |
+| `npm run package-release` | Creates Chrome Dev, Chrome CWS & Firefox (`<= 30k`) `.zip` bundles + `SHA256SUMS.txt` inside `release/`. |
 | `npm run update-rules` | Runs `fetch-lists`, `build-rules`, and `build-dist` in sequence. |
 | `npm test` | Runs all 12 unit & integration suites via Node's built-in test runner (`node --test`). |
 
@@ -245,7 +245,7 @@ npm run update-rules
 
 ---
 
-## Keyboard Shortcuts (`chrome://extensions/shortcuts`)
+## Keyboard Shortcuts (`chrome://extensions/shortcuts` / `about:addons`)
 
 | Default Shortcut | Action |
 | :--- | :--- |
@@ -258,7 +258,9 @@ npm run update-rules
 ## Chrome Web Store & Firefox AMO Notes
 
 - **Chrome Web Store (`npm run build-cws`):** Automatically strips `"declarativeNetRequestFeedback"` from `dist/chrome-cws/manifest.json` while keeping `contentSettings` and `privacy`. Use `npm run package-release` for a compact `< 30k` CWS submission zip (`shadow-blocker-v<version>-chrome-cws.zip`).
-- **Mozilla Firefox (`npm run build-firefox`):** Emits `dist/firefox/` with `browser_specific_settings.gecko`, `background.scripts` (`type: "module"`), `firefox/platform.js` (`5,000` dynamic rule quota safety, WebRTC privacy support, and graceful fallbacks for Chrome-only `contentSettings` / `testMatchOutcome` / `onRuleMatchedDebug`).
+- **Mozilla Firefox (`npm run build-firefox`):** Emits `dist/firefox/` with `browser_specific_settings.gecko`, `background.scripts` (`type: "module"`), `firefox/platform.js` (`5,000` dynamic rule quota safety, multi-list consensus-ranked `29,897 <= 30,000` compact static budget matching Gecko's `GUARANTEED_MINIMUM_STATIC_RULES`, read-only `webRequest` DNR telemetry + `syncTabBadge()` for live Firefox tab counters/toolbar badges/Dashboard stats without `webRequestBlocking`, WebRTC privacy support, and graceful fallbacks for Chrome-only `contentSettings` / `testMatchOutcome`).
+
+> **Note on Firefox YouTube Autoplay:** Firefox enables **Block Audio Autoplay** by default on fresh sites, which pauses the very first unmuted YouTube video in a tab until you click Play or set **Autoplay → Allow Audio and Video** for `youtube.com` in Firefox's address bar permissions.
 
 ---
 

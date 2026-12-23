@@ -518,10 +518,32 @@ export async function syncEnabledStaticRulesets(settings) {
     }
   }
 
-  await ext.declarativeNetRequest.updateEnabledRulesets({
-    enableRulesetIds,
-    disableRulesetIds,
-  });
+  try {
+    await ext.declarativeNetRequest.updateEnabledRulesets({
+      enableRulesetIds,
+      disableRulesetIds,
+    });
+  } catch (err) {
+    // Graceful fallback if static quota is tighter in a multi-extension profile:
+    // disable unwanted rulesets first, then enable active rulesets one by one within budget.
+    console.warn('Batch updateEnabledRulesets failed, retrying per ruleset:', err?.message ?? err);
+    if (disableRulesetIds.length > 0) {
+      await ext.declarativeNetRequest.updateEnabledRulesets({ disableRulesetIds }).catch(() => {});
+    }
+    const priorityOrder = ['redirects', 'ads', 'privacy', 'annoyances', 'security'];
+    const orderedEnable = [...enableRulesetIds].sort((a, b) => {
+      const ia = priorityOrder.indexOf(a.split('_')[0]);
+      const ib = priorityOrder.indexOf(b.split('_')[0]);
+      return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+    });
+    for (const id of orderedEnable) {
+      try {
+        await ext.declarativeNetRequest.updateEnabledRulesets({ enableRulesetIds: [id] });
+      } catch (singleErr) {
+        console.warn(`Skipped static ruleset "${id}" due to browser quota:`, singleErr?.message ?? singleErr);
+      }
+    }
+  }
 }
 
 export async function syncDynamicRules(settings, subscriptions = [], quickFixes = null) {
@@ -645,7 +667,7 @@ export async function syncCosmeticContentScripts(settings, sessionAllowlisted = 
 }
 
 export async function syncAllRulesWithChrome(settings, subscriptions = [], sessionAllowlisted = [], quickFixes = null) {
-  await Promise.all([
+  await Promise.allSettled([
     syncEnabledStaticRulesets(settings),
     syncDynamicRules(settings, subscriptions, quickFixes),
     syncCosmeticContentScripts(settings, sessionAllowlisted),

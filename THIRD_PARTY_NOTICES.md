@@ -13,9 +13,16 @@ Pre-compiled rulesets in `rulesets/`, bundled scriptlet/redirect resources in `r
 | `ads` | **EasyList** | https://easylist.to/easylist/easylist.txt |
 | `ads` | **Peter Lowe Ad & Tracking List** | https://pgl.yoyo.org/adservers/serverlist.php?hostformat=adblockplus&showintro=0&mimetype=plaintext |
 | `ads` | **uAssets Quick Fixes** | https://ublockorigin.github.io/uAssets/filters/quick-fixes.txt |
+| `ads` | **uAssets Filters** | https://ublockorigin.github.io/uAssets/filters/filters.txt |
+| `ads` | **AdGuard Mobile Ads** | https://filters.adtidy.org/extension/chromium-mv3/filters/11_optimized.txt |
 | `privacy` | **EasyPrivacy** | https://easylist.to/easylist/easyprivacy.txt |
+| `privacy` | **uAssets Privacy** | https://ublockorigin.github.io/uAssets/filters/privacy.txt |
+| `privacy` | **AdGuard Tracking Protection** | https://filters.adtidy.org/extension/chromium-mv3/filters/3_optimized.txt |
+| `privacy` | **HaGeZi Multi Light** | https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/light.txt |
 | `annoyances` | **EasyList Cookie (Fanboy Cookie Monster)** | https://secure.fanboy.co.nz/fanboy-cookiemonster.txt |
 | `annoyances` | **Fanboy Notifications** | https://easylist-downloads.adblockplus.org/fanboy-notifications.txt |
+| `annoyances` | **AdGuard Cookie Notices** | https://filters.adtidy.org/extension/chromium-mv3/filters/18_optimized.txt |
+| `annoyances` | **AdGuard Social Media** | https://filters.adtidy.org/extension/chromium-mv3/filters/4_optimized.txt |
 | `security` | **URLHaus Malware Filter** | https://malware-filter.gitlab.io/malware-filter/urlhaus-filter-agh.txt |
 | `security` | **Phishing Filter** | https://malware-filter.gitlab.io/malware-filter/phishing-filter-agh.txt |
 | `security` | **NoCoin Cryptominer List** | https://raw.githubusercontent.com/hoshsadiq/adblock-nocoin-list/master/nocoin.txt |

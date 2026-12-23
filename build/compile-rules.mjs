@@ -13,31 +13,460 @@ import {
 export { parseProceduralSelector };
 
 export const COMPACT_RULE_BUDGETS = {
-  ads: 14000,
-  privacy: 8500,
-  annoyances: 2000,
-  security: 5400,
+  ads: 10500,
+  privacy: 15500,
+  annoyances: 2900,
+  security: 1000,
 };
 
-/**
- * Trims a compiled DNR rule array under a strict ceiling (`--compact` 30k-safe build),
- * preserving `allow`/`allowAllRequests` exceptions first.
- */
-export function trimRulesForCompactBudget(rules, maxRules) {
-  if (!Array.isArray(rules) || rules.length <= maxRules) return rules;
-  const allows = [];
-  const others = [];
-  for (const r of rules) {
-    if (r?.action?.type === 'allow' || r?.action?.type === 'allowAllRequests') {
-      allows.push(r);
-    } else {
-      others.push(r);
+const COMPACT_HIGH_SIGNAL_HOSTS = [
+  'doubleclick.net',
+  'googlesyndication.com',
+  'googleadservices.com',
+  'googleapis.com',
+  'adservice.google.com',
+  'google-analytics.com',
+  'googleanalytics.com',
+  'googletagmanager.com',
+  'fundingchoicesmessages.google.com',
+  'facebook.net',
+  'facebook.com',
+  'taboola.com',
+  'outbrain.com',
+  'adroll.com',
+  'criteo.',
+  'quantserve.com',
+  'quantcast.com',
+  'scorecardresearch.com',
+  'siftscience.com',
+  'uidapi.com',
+  'appsflyer.com',
+  'branch.io',
+  'dai.google.com',
+  'tkqlhce.com',
+  'zenaps.com',
+  'dynamicyield.com',
+  'jwpsrv.com',
+  'crashlytics.com',
+  'braze.com',
+  'coinimp.com',
+  'webminepool',
+  'minero',
+  'coinhive',
+  'pinterest.com',
+  'linkedin.com',
+  'licdn.com',
+  'tiktok.com',
+  'tiktokv.com',
+  'byteoversea.com',
+  'ads-twitter.com',
+  'twitter.com',
+  'x.com',
+  'snapchat.com',
+  'reddit.com',
+  'redditmedia.com',
+  'quora.com',
+  'tumblr.com',
+  'vk.com',
+  'mail.ru',
+  'spotify.com',
+  'tritondigital.com',
+  'teads.tv',
+  'tremorhub.com',
+  'pubmatic.com',
+  'openx.net',
+  'rubiconproject.com',
+  'adnxs.com',
+  'casalemedia.com',
+  'indexexchange.com',
+  'revcontent.com',
+  'mgid.com',
+  'ntv.io',
+  'applovin.com',
+  'vungle.com',
+  'chartboost.com',
+  'unityads.',
+  'rayjump.com',
+  'inmobi.com',
+  'ironsource',
+  'supersonicads.com',
+  'pangleglobal.com',
+  'media.net',
+  'amazon-adsystem.com',
+  'amazonaws.com',
+  'amazon.com',
+  'doubleverify.com',
+  'adsafeprotected.com',
+  'insightexpressai.com',
+  'hotjar.com',
+  'mxpnl.com',
+  'mixpanel.com',
+  'amplitude.com',
+  'segment.com',
+  'segment.io',
+  'heapanalytics.com',
+  'fullstory.com',
+  'crazyegg.com',
+  'luckyorange.',
+  'mouseflow.com',
+  'freshmarketer.com',
+  'clarity.ms',
+  'cloudflareinsights.com',
+  'posthog.com',
+  'rudderstack.com',
+  'rudderlabs.com',
+  'snowplowanalytics.com',
+  'fingerprintjs.com',
+  'fpjs.io',
+  'bnc.lt',
+  'datadoghq.com',
+  'lr-ingest.com',
+  'sentry',
+  'sentry-cdn.com',
+  'bugsnag.com',
+  'rollbar.com',
+  'raygun.io',
+  'adobe.io',
+  'omtrdc.net',
+  'adobe.com',
+  'bluekai.com',
+  'oracleinfinity.io',
+  'crwdcntrl.net',
+  'id5-sync.com',
+  'rlcdn.com',
+  'adsrvr.org',
+  'imrworldwide.com',
+  'tapad.com',
+  'zemanta.com',
+  'sharethrough.com',
+  '3lift.com',
+  'spotxchange.com',
+  'freewheel.tv',
+  'connatix.com',
+  'vidyard.com',
+  'adswizz.com',
+  'megaphone.fm',
+  'iheart.com',
+  'soundcloud.com',
+  'deezer.com',
+  'yandex.ru',
+  'yahoo.com',
+  'yahooinc.com',
+  'bing.com',
+  'microsoft.com',
+  'msn.com',
+  'apple.com',
+  'icloud.com',
+  'mzstatic.com',
+  'hicloud.com',
+  'huawei.com',
+  'xiaomi.com',
+  'miui.com',
+  'samsung.com',
+  'samsunghealthcn.com',
+  'oppomobile.com',
+  'oneplus.net',
+  'realme.com',
+  'realmemobile.com',
+  'lge.com',
+  'smartclip.',
+  'roku.com',
+  'vizio.com',
+  'cookielaw.org',
+  'onetrust.com',
+  'cookiebot.com',
+  'usercentrics.eu',
+  'trustarc.com',
+  'privacy-mgmt.com',
+  'osano.com',
+  'skimresources.com',
+  'redirectingat.com',
+  'impactradius-event.com',
+  'pepperjamnetwork.com',
+  'partnerstack.com',
+  'prf.hn',
+  'awin1.com',
+  'viglink.com',
+  'intercom',
+  'hubspot',
+  'hs-',
+  'klaviyo',
+  'marketo',
+  'pardot',
+  'zendesk',
+  'zdassets',
+  'crisp.chat',
+  'driftt.com',
+  'yesware.com',
+  'sendgrid',
+  'mandrillapp',
+  'mailgun',
+  'mailchimp',
+  'customer.io',
+  'onesignal.com',
+  'optimizely',
+  'visualwebsiteoptimizer',
+  'launchdarkly',
+  'split.io',
+  'abtasty',
+  'kameleoon',
+  'convertexperiments',
+  'smoot.apple',
+  'ad.gt',
+];
+
+function extractRuleHosts(rule) {
+  const c = rule?.condition || {};
+  const hosts = [];
+  if (Array.isArray(c.requestDomains)) {
+    for (const d of c.requestDomains) hosts.push(String(d).toLowerCase());
+  }
+  const uf = c.urlFilter || '';
+  if (uf.startsWith('||')) {
+    const rest = uf.slice(2).replace(/\^/g, '');
+    const slash = rest.indexOf('/');
+    const h = (slash > 0 ? rest.slice(0, slash) : rest).toLowerCase();
+    if (h && !h.includes('*') && !h.includes('?')) hosts.push(h);
+  }
+  return hosts;
+}
+
+export function buildDomainConsensusMap(sourceTexts) {
+  const domainSources = new Map();
+  for (let idx = 0; idx < sourceTexts.length; idx += 1) {
+    const srcTag = `src_${idx}`;
+    const lines = String(sourceTexts[idx] || '').split(/\r?\n/);
+    for (const raw of lines) {
+      const l = raw.trim();
+      if (!l || l.startsWith('!') || l.startsWith('@@') || l.includes('#')) continue;
+      const m = /^\|\|([a-z0-9.-]+)\^(?:\$([^$]+))?$/.exec(l);
+      if (!m) continue;
+      const mod = m[2] || '';
+      if (mod.includes('domain=') || mod.includes('badfilter')) continue;
+      const host = m[1].toLowerCase();
+      let set = domainSources.get(host);
+      if (!set) {
+        set = new Set();
+        domainSources.set(host, set);
+      }
+      set.add(srcTag);
     }
   }
-  if (allows.length >= maxRules) {
-    return allows.slice(0, maxRules);
+  const counts = new Map();
+  for (const [host, set] of domainSources.entries()) {
+    counts.set(host, set.size);
   }
-  return [...allows, ...others.slice(0, maxRules - allows.length)];
+  return counts;
+}
+
+function lookupConsensusCount(hosts, consensusMap) {
+  if (!consensusMap || !hosts.length) return 0;
+  let best = 0;
+  for (const host of hosts) {
+    const parts = host.split('.');
+    for (let i = 0; i < parts.length - 1; i += 1) {
+      const c = consensusMap.get(parts.slice(i).join('.')) || 0;
+      if (c > best) best = c;
+    }
+  }
+  return best;
+}
+
+export function scoreRuleForCompactBudget(rule, consensusMap = null) {
+  const act = rule?.action?.type;
+  if (act === 'redirect' || act === 'modifyHeaders') return 12000;
+  if (act === 'allow' || act === 'allowAllRequests') {
+    return rule?.condition?.initiatorDomains ? 1500 : 9500;
+  }
+
+  const c = rule?.condition || {};
+  let s = 0;
+  if (!c.initiatorDomains && (rule?.priority ?? 1) >= 100) s += 5000;
+  if (!c.initiatorDomains) s += 2000;
+  if (!c.requestMethods) s += 150;
+
+  const rt = c.resourceTypes;
+  if (!rt) s += 900;
+  else if (rt.includes('xmlhttprequest') && rt.includes('script')) s += 700;
+  else if (rt.includes('xmlhttprequest') || rt.includes('script')) s += 450;
+
+  const hosts = extractRuleHosts(rule);
+  const consensus = lookupConsensusCount(hosts, consensusMap);
+  if (!c.initiatorDomains && consensus > 0) {
+    s += Math.min(consensus, 6) * 800;
+  }
+
+  const uf = c.urlFilter || '';
+  if (!c.initiatorDomains && !uf.startsWith('||') && uf.length > 0 && uf.length <= 28 && !uf.includes('?')) {
+    s += 1150 + Math.max(0, 28 - uf.length) * 4;
+  } else if (/^\|\|[^/*^?]+\^?$/.test(uf)) {
+    const host = uf.slice(2).replace(/\^$/, '').toLowerCase();
+    const parts = host.split('.');
+    s += 1000;
+    if (COMPACT_HIGH_SIGNAL_HOSTS.some((sig) => host.includes(sig))) {
+      s += 1500;
+    }
+    if (parts.length <= 3) s += 10;
+    s += Math.max(0, 10 - Math.floor(host.length / 5));
+  } else if (Array.isArray(c.requestDomains) && !uf) {
+    s += 1000;
+    if (hosts.some((h) => COMPACT_HIGH_SIGNAL_HOSTS.some((sig) => h.includes(sig)))) {
+      s += 1500;
+    }
+  } else if (uf.startsWith('||') && !uf.includes('?')) {
+    s += 600 + Math.max(0, 20 - Math.floor(uf.length / 3));
+    if (COMPACT_HIGH_SIGNAL_HOSTS.some((sig) => uf.includes(sig))) {
+      s += 1200;
+    }
+  }
+  return s;
+}
+
+/**
+ * Trims a compiled DNR rule array under a strict ceiling (`--compact` / Firefox 30k budget),
+ * prioritizing broad allow/redirect/modifyHeaders rules, multi-list consensus domains, and high-signal vendors.
+ */
+export function trimRulesForCompactBudget(rules, maxRules, priorityRules = [], consensusMap = null) {
+  if (!Array.isArray(rules) || (rules.length <= maxRules && (!Array.isArray(priorityRules) || priorityRules.length === 0))) {
+    return rules;
+  }
+  const globalAllows = [];
+  const siteAllows = [];
+  const candidates = [];
+  for (const r of rules) {
+    if (r?.action?.type === 'allow' || r?.action?.type === 'allowAllRequests') {
+      const c = r?.condition || {};
+      const isNarrow = Boolean(
+        c.initiatorDomains ||
+        c.excludedInitiatorDomains ||
+        c.domainType === 'firstParty' ||
+        (c.urlFilter && c.urlFilter.slice(2).includes('/')),
+      );
+      if (isNarrow) siteAllows.push(r);
+      else globalAllows.push(r);
+    } else {
+      candidates.push(r);
+    }
+  }
+
+  const keyOf = (r) => `${r?.action?.type}|${r?.condition?.urlFilter || ''}|${(r?.condition?.requestDomains || []).join(',')}|${(r?.condition?.initiatorDomains || []).join(',')}|${(r?.condition?.resourceTypes || []).join(',')}|${r?.condition?.domainType || ''}`;
+  const seen = new Set();
+  const kept = [];
+
+  for (const r of globalAllows) {
+    if (kept.length >= maxRules) break;
+    const k = keyOf(r);
+    if (!seen.has(k)) {
+      seen.add(k);
+      kept.push(r);
+    }
+  }
+
+  // Reserve a bounded slice for narrow/site-specific allow exceptions so they don't crowd out core blocks
+  const siteAllowCap = Math.min(siteAllows.length, Math.max(40, Math.floor(maxRules * 0.02)));
+  siteAllows
+    .slice()
+    .sort((a, b) => {
+      const pd = (b?.priority || 1) - (a?.priority || 1);
+      if (pd !== 0) return pd;
+      return (b?.condition?.initiatorDomains?.length || 0) - (a?.condition?.initiatorDomains?.length || 0);
+    })
+    .slice(0, siteAllowCap)
+    .forEach((r) => {
+      if (kept.length >= maxRules) return;
+      const k = keyOf(r);
+      if (!seen.has(k)) {
+        seen.add(k);
+        kept.push(r);
+      }
+    });
+
+  for (const r of priorityRules || []) {
+    if (kept.length >= maxRules) break;
+    const k = keyOf(r);
+    if (!seen.has(k)) {
+      seen.add(k);
+      kept.push(r);
+    }
+  }
+
+  const scored = candidates
+    .map((r, index) => ({ r, index, s: scoreRuleForCompactBudget(r, consensusMap) }))
+    .sort((a, b) => (b.s !== a.s ? b.s - a.s : a.index - b.index));
+
+  for (const { r } of scored) {
+    if (kept.length >= maxRules) break;
+    const k = keyOf(r);
+    if (!seen.has(k)) {
+      seen.add(k);
+      kept.push(r);
+    }
+  }
+  return kept;
+}
+
+/**
+ * Loads raw cached upstream filter lists from `.cache/lists/` to build a cross-list domain
+ * consensus map when `pack-dist.mjs` trims full rulesets for Firefox or CWS targets.
+ */
+export async function loadCachedDomainConsensusMap() {
+  try {
+    const config = JSON.parse(await fs.readFile(SOURCES_PATH, 'utf8'));
+    const texts = [];
+    for (const [category, spec] of Object.entries(config.categories || {})) {
+      for (const list of spec.lists || []) {
+        try {
+          texts.push(await fs.readFile(path.join(CACHE_DIR, `${category}-${list.id}.txt`), 'utf8'));
+        } catch {
+          // Optional uncached list
+        }
+      }
+    }
+    return texts.length > 0 ? buildDomainConsensusMap(texts) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Trims security block/allow rules before pairing each kept `block` rule with a `main_frame`
+ * warning-page redirect so compact budgets keep real malware subresource blocking active.
+ */
+export function expandAndTrimSecurityRules(rules, maxRules, consensusMap = null) {
+  const baseRules = (rules || []).filter(
+    (r) => !(r?.action?.type === 'redirect' && r?.action?.redirect?.extensionPath === '/src/blocked/blocked.html'),
+  );
+  const cappedBase = typeof maxRules === 'number' && maxRules > 0 && baseRules.length * 2 > maxRules
+    ? trimRulesForCompactBudget(baseRules, Math.max(1, Math.floor(maxRules / 2)), [], consensusMap)
+    : baseRules;
+  const expanded = [];
+  for (const rule of cappedBase) {
+    if (rule.action?.type === 'allow') {
+      expanded.push({
+        ...rule,
+        priority: Math.max(rule.priority ?? 1, 600000),
+      });
+      continue;
+    }
+    expanded.push(rule);
+    const rTypes = rule.condition?.resourceTypes;
+    if (rule.action?.type === 'block' && (!rTypes || rTypes.includes('main_frame'))) {
+      expanded.push({
+        priority: 500000,
+        action: {
+          type: 'redirect',
+          redirect: { extensionPath: '/src/blocked/blocked.html' },
+        },
+        condition: {
+          ...rule.condition,
+          resourceTypes: ['main_frame'],
+        },
+      });
+    }
+  }
+  return typeof maxRules === 'number' && maxRules > 0 && expanded.length > maxRules
+    ? trimRulesForCompactBudget(expanded, maxRules, [], consensusMap)
+    : expanded;
 }
 
 const ROOT_DIR = path.resolve(import.meta.dirname, '..');
@@ -963,6 +1392,8 @@ export async function compileAllRules({ compact = process.argv.includes('--compa
     totalRegexRules: 0,
   };
 
+  const allCategoryData = [];
+  const allRawTexts = [];
   for (const [category, spec] of Object.entries(config.categories)) {
     const filters = [];
     for (const list of spec.lists) {
@@ -970,12 +1401,17 @@ export async function compileAllRules({ compact = process.argv.includes('--compa
       const text = await fs.readFile(filePath, 'utf8');
       filters.push(new Filter(list.id, text));
       taggedTexts.push({ category, text });
+      allRawTexts.push(text);
     }
+    allCategoryData.push({ category, spec, filters });
+  }
+  const consensusMap = buildDomainConsensusMap(allRawTexts);
 
+  for (const { spec, filters } of allCategoryData) {
     const [conversion] = await converter.convert(filters, {
       combine: true,
       resourcesPath: '/resources',
-      maxNumberOfRules: spec.maxNumberOfRules,
+      maxNumberOfRules: Math.max(spec.maxNumberOfRules, 350000),
       maxNumberOfRegexpRules: spec.maxNumberOfRegexpRules,
       maxNumberOfUnsafeRules: spec.maxNumberOfUnsafeRules,
     });
@@ -983,42 +1419,94 @@ export async function compileAllRules({ compact = process.argv.includes('--compa
     const rawRules = conversion.ruleset
       .getDeclarativeRules()
       .filter((r) => r.action?.redirect?.extensionPath !== '/resources/undefined');
+
+    // Add curated audio/mobile/social/telemetry/CMP gaps missing from upstream lists (all safely thirdParty-scoped)
+    if (spec.rulesetId === 'ads') {
+      for (const dom of [
+        'ads.tritondigital.com',
+        'admob.googleapis.com',
+        'ironsource.mobi',
+        'ads.huawei.com',
+        'ngfts.lge.com',
+        'smartclip.com',
+        'dai.google.com',
+        'tkqlhce.com',
+      ]) {
+        rawRules.push({
+          priority: 101,
+          action: { type: 'block' },
+          condition: { urlFilter: `||${dom}^`, domainType: 'thirdParty' },
+        });
+      }
+    } else if (spec.rulesetId === 'privacy') {
+      for (const dom of [
+        'snap.licdn.com',
+        'tagmanager.google.com',
+        'app.posthog.com',
+        'eu.posthog.com',
+        'rudderstack.com',
+        'xp.apple.com',
+        'pi.pardot.com',
+        'pixel.mailchimp.com',
+        't.yesware.com',
+        'cdn.dynamicyield.com',
+        'clientstream.launchdarkly.com',
+        'firebase-settings.crashlytics.com',
+        'browser.sentry-cdn.com',
+        'static.klaviyo.com',
+        'a.klaviyo.com',
+      ]) {
+        rawRules.push({
+          priority: 101,
+          action: { type: 'block' },
+          condition: { urlFilter: `||${dom}^`, domainType: 'thirdParty' },
+        });
+      }
+      rawRules.push(
+        {
+          priority: 101,
+          action: { type: 'block' },
+          condition: { urlFilter: '||vk.com/rtrg', domainType: 'thirdParty' },
+        },
+        {
+          priority: 101,
+          action: { type: 'block' },
+          condition: {
+            urlFilter: '||click.mailchimp.com^',
+            domainType: 'thirdParty',
+            excludedResourceTypes: ['main_frame'],
+          },
+        },
+      );
+    } else if (spec.rulesetId === 'annoyances') {
+      for (const dom of [
+        'widgets.pinterest.com',
+        'fundingchoicesmessages.google.com',
+        'api.onesignal.com',
+      ]) {
+        rawRules.push({
+          priority: 101,
+          action: { type: 'block' },
+          condition: { urlFilter: `||${dom}^`, domainType: 'thirdParty' },
+        });
+      }
+    }
+
     let finalRawRules = rawRules;
     let maxAllowedRules = spec.maxNumberOfRules;
 
     if (spec.rulesetId === 'security') {
-      const expanded = [];
-      for (const rule of rawRules) {
-        if (rule.action?.type === 'allow') {
-          expanded.push({
-            ...rule,
-            priority: Math.max(rule.priority ?? 1, 600000),
-          });
-          continue;
-        }
-        expanded.push(rule);
-        const rTypes = rule.condition?.resourceTypes;
-        if (rule.action?.type === 'block' && (!rTypes || rTypes.includes('main_frame'))) {
-          expanded.push({
-            priority: 500000,
-            action: {
-              type: 'redirect',
-              redirect: { extensionPath: '/src/blocked/blocked.html' },
-            },
-            condition: {
-              ...rule.condition,
-              resourceTypes: ['main_frame'],
-            },
-          });
-        }
+      maxAllowedRules = compact && COMPACT_RULE_BUDGETS.security
+        ? COMPACT_RULE_BUDGETS.security
+        : 95000;
+      finalRawRules = expandAndTrimSecurityRules(rawRules, maxAllowedRules, consensusMap);
+    } else {
+      if (compact && COMPACT_RULE_BUDGETS[spec.rulesetId]) {
+        maxAllowedRules = COMPACT_RULE_BUDGETS[spec.rulesetId];
       }
-      finalRawRules = expanded;
-      maxAllowedRules = 95000;
-    }
-
-    if (compact && COMPACT_RULE_BUDGETS[spec.rulesetId]) {
-      maxAllowedRules = COMPACT_RULE_BUDGETS[spec.rulesetId];
-      finalRawRules = trimRulesForCompactBudget(finalRawRules, maxAllowedRules);
+      if (finalRawRules.length > maxAllowedRules) {
+        finalRawRules = trimRulesForCompactBudget(finalRawRules, maxAllowedRules, [], consensusMap);
+      }
     }
 
     const rules = assignRuleIds(finalRawRules, spec.idOffset);

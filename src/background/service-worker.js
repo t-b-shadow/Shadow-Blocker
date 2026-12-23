@@ -46,6 +46,7 @@ import {
   getMatchedRulesCountForTab,
   registerDnrDebugListener,
   syncExtensionActionOptions,
+  syncTabBadge,
   testUrlMatchOutcome,
 } from '../platform/index.js';
 
@@ -61,6 +62,7 @@ let globalLogSeq = 0;
 let cachedCosmeticIndex = null;
 let cachedProceduralIndex = null;
 let cachedMeta = null;
+let latestSettingsSnapshot = DEFAULT_SETTINGS;
 
 // Throttled stats delta aggregator
 let pendingStatsTotal = 0;
@@ -166,20 +168,26 @@ async function loadMeta() {
 }
 
 async function configureBadge(settings) {
+  latestSettingsSnapshot = settings ?? DEFAULT_SETTINGS;
   const ext = getExt();
   try {
     const showBadge = Boolean(settings.enabledGlobal && settings.features?.showBadgeCount !== false);
+    if (ext?.action?.setBadgeText) {
+      await ext.action.setBadgeText({ text: settings.enabledGlobal ? '' : 'OFF' });
+    }
     await syncExtensionActionOptions(showBadge, ext);
     if (ext?.action?.setBadgeBackgroundColor) {
       await ext.action.setBadgeBackgroundColor({
         color: settings.enabledGlobal ? '#4f46e5' : '#64748b',
       });
     }
-    if (ext?.action?.setBadgeText) {
-      if (!settings.enabledGlobal) {
-        await ext.action.setBadgeText({ text: 'OFF' });
-      } else if (!showBadge) {
-        await ext.action.setBadgeText({ text: '' });
+    if (!getCapabilities(ext).dnrActionBadgeApi && typeof ext?.tabs?.query === 'function') {
+      const tabs = await ext.tabs.query({});
+      for (const tab of tabs) {
+        if (typeof tab?.id === 'number' && tab.id >= 0) {
+          const count = tabMatchedLogs.get(tab.id)?.length ?? 0;
+          await syncTabBadge(tab.id, count, latestSettingsSnapshot, ext);
+        }
       }
     }
   } catch (err) {
@@ -527,6 +535,7 @@ registerDnrDebugListener((info) => {
     list.length = MAX_TAB_LOGS;
   }
   tabMatchedLogs.set(tabId, list);
+  void syncTabBadge(tabId, list.length, latestSettingsSnapshot);
 });
 
 chrome.runtime.onConnect.addListener((port) => {
@@ -555,6 +564,7 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
   }
   if (changeInfo.status === 'loading' && changeInfo.url) {
     tabMatchedLogs.delete(tabId);
+    void syncTabBadge(tabId, 0, latestSettingsSnapshot);
   }
 });
 
@@ -897,6 +907,7 @@ async function handleMessage(message, sender) {
         });
         if (list.length > MAX_TAB_LOGS) list.length = MAX_TAB_LOGS;
         tabMatchedLogs.set(tabId, list);
+        void syncTabBadge(tabId, list.length, latestSettingsSnapshot);
       }
       return { recorded: true };
     }
@@ -1093,8 +1104,8 @@ async function handleMessage(message, sender) {
         })),
         getSubscriptions(),
       ]);
-      await syncEverythingWithChrome(next, subs);
       await configureBadge(next);
+      await syncEverythingWithChrome(next, subs);
       await syncSubscriptionAlarm(next);
       maybeAutoSyncChrome(next, subs);
       return { settings: next };

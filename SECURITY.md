@@ -18,7 +18,7 @@ Instead, report vulnerabilities privately through GitHub Security Advisories:
 Please include:
 1. A clear description of the vulnerability and its potential impact.
 2. Reproduction steps or a minimal proof-of-concept page/filter rule.
-3. Chrome version and Shadow Blocker version (`chrome://extensions`).
+3. Browser version (`Chrome` / `Firefox`) and Shadow Blocker version.
 
 ## Reporting Malicious Domains or False-Positive Security Interstitials
 

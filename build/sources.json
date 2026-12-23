@@ -3,7 +3,7 @@
     "ads": {
       "rulesetId": "ads",
       "idOffset": 0,
-      "maxNumberOfRules": 65000,
+      "maxNumberOfRules": 80000,
       "maxNumberOfRegexpRules": 500,
       "maxNumberOfUnsafeRules": 2000,
       "lists": [
@@ -21,13 +21,23 @@
           "id": 9,
           "name": "uAssets Quick Fixes",
           "url": "https://ublockorigin.github.io/uAssets/filters/quick-fixes.txt"
+        },
+        {
+          "id": 10,
+          "name": "uAssets Filters",
+          "url": "https://ublockorigin.github.io/uAssets/filters/filters.txt"
+        },
+        {
+          "id": 12,
+          "name": "AdGuard Mobile Ads",
+          "url": "https://filters.adtidy.org/extension/chromium-mv3/filters/11_optimized.txt"
         }
       ]
     },
     "privacy": {
       "rulesetId": "privacy",
       "idOffset": 100000,
-      "maxNumberOfRules": 60000,
+      "maxNumberOfRules": 98000,
       "maxNumberOfRegexpRules": 300,
       "maxNumberOfUnsafeRules": 1000,
       "lists": [
@@ -35,6 +45,21 @@
           "id": 3,
           "name": "EasyPrivacy",
           "url": "https://easylist.to/easylist/easyprivacy.txt"
+        },
+        {
+          "id": 11,
+          "name": "uAssets Privacy",
+          "url": "https://ublockorigin.github.io/uAssets/filters/privacy.txt"
+        },
+        {
+          "id": 13,
+          "name": "AdGuard Tracking Protection",
+          "url": "https://filters.adtidy.org/extension/chromium-mv3/filters/3_optimized.txt"
+        },
+        {
+          "id": 14,
+          "name": "HaGeZi Multi Light",
+          "url": "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/light.txt"
         }
       ]
     },
@@ -54,6 +79,16 @@
           "id": 5,
           "name": "Fanboy Notifications",
           "url": "https://easylist-downloads.adblockplus.org/fanboy-notifications.txt"
+        },
+        {
+          "id": 15,
+          "name": "AdGuard Cookie Notices",
+          "url": "https://filters.adtidy.org/extension/chromium-mv3/filters/18_optimized.txt"
+        },
+        {
+          "id": 16,
+          "name": "AdGuard Social Media",
+          "url": "https://filters.adtidy.org/extension/chromium-mv3/filters/4_optimized.txt"
         }
       ]
     },

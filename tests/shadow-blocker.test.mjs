@@ -1090,6 +1090,8 @@ test('Cross-browser architecture: Chrome dev/cws & Firefox manifests, platform a
   assert.equal(firefoxManifest.background.service_worker, undefined);
   assert.ok(firefoxManifest.browser_specific_settings?.gecko?.id);
   assert.equal(firefoxManifest.permissions.includes('privacy'), true);
+  assert.equal(firefoxManifest.permissions.includes('webRequest'), true);
+  assert.equal(firefoxManifest.permissions.includes('webRequestBlocking'), false);
   assert.equal(firefoxManifest.permissions.includes('contentSettings'), false);
   assert.equal(firefoxManifest.permissions.includes('declarativeNetRequestFeedback'), false);
   assert.deepEqual(firefoxManifest.commands, chromeManifest.commands);
@@ -1154,6 +1156,85 @@ test('Cross-browser architecture: Chrome dev/cws & Firefox manifests, platform a
     assert.equal((await firefoxPlatform.applyJsSiteBlocking(fakeFirefoxExt, ['a.com'])).supported, false);
     assert.equal((await firefoxPlatform.testUrlMatchOutcome(fakeFirefoxExt, {})).supported, false);
     assert.equal((await firefoxPlatform.syncExtensionActionOptions(fakeFirefoxExt, true)).supported, false);
+
+    // Firefox webRequest read-only DNR telemetry & syncTabBadge
+    let onRedirectCb = null;
+    let onErrorCb = null;
+    const badgeCalls = [];
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = async (url) => ({
+      ok: String(url).endsWith('rulesets/ads.json'),
+      json: async () => ([
+        {
+          id: 42,
+          priority: 1,
+          action: { type: 'block' },
+          condition: { urlFilter: '||imasdk.googleapis.com^', domainType: 'thirdParty' },
+        },
+      ]),
+    });
+    try {
+      const telemetryExt = {
+        runtime: { getURL: (rel) => `moz-extension://shadow-test/${rel || ''}` },
+        webRequest: {
+          onBeforeRedirect: { addListener: (fn) => { onRedirectCb = fn; } },
+          onErrorOccurred: { addListener: (fn) => { onErrorCb = fn; } },
+        },
+        storage: {
+          local: { get: async () => ({ shadowBlockerSettings: { enabledGlobal: true, enabledRulesets: { ads: true } } }) },
+          onChanged: { addListener: () => {} },
+        },
+        action: {
+          setBadgeText: async (arg) => badgeCalls.push(['text', arg]),
+          setBadgeBackgroundColor: async (arg) => badgeCalls.push(['color', arg]),
+        },
+      };
+      assert.equal(firefoxPlatform.detectCapabilities(telemetryExt).dnrDebugFeedback, true);
+      const events = [];
+      assert.equal(firefoxPlatform.registerDnrDebugListener(telemetryExt, (ev) => events.push(ev)), true);
+      onRedirectCb({
+        url: 'https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js',
+        redirectUrl: 'moz-extension://shadow-test/resources/googlesyndication_adsbygoogle.js',
+        tabId: 7,
+        type: 'script',
+        originUrl: 'https://news.example/',
+      });
+      await onErrorCb({
+        error: 'NS_ERROR_ABORT',
+        url: 'https://imasdk.googleapis.com/js/sdkloader/ima3.js',
+        tabId: 7,
+        type: 'script',
+        originUrl: 'https://video.example/',
+      });
+      await onErrorCb({
+        error: 'NS_ERROR_UNKNOWN_HOST',
+        url: 'https://imasdk.googleapis.com/js/sdkloader/ima3.js',
+        tabId: 7,
+        type: 'script',
+        originUrl: 'https://video.example/',
+      });
+      assert.equal(events.length, 2);
+      assert.equal(events[0].rule.rulesetId, 'redirects');
+      assert.equal(events[1].rule.rulesetId, 'ads');
+      assert.equal(events[1].rule.ruleId, 42);
+
+      await firefoxPlatform.syncTabBadge(telemetryExt, 7, 3, {
+        enabledGlobal: true,
+        features: { showBadgeCount: true },
+      });
+      await firefoxPlatform.syncTabBadge(telemetryExt, 7, 3, {
+        enabledGlobal: false,
+        features: { showBadgeCount: true },
+      });
+      assert.deepEqual(badgeCalls, [
+        ['text', { text: '3', tabId: 7 }],
+        ['color', { color: '#4f46e5', tabId: 7 }],
+        ['text', { text: 'OFF', tabId: 7 }],
+        ['color', { color: '#64748b', tabId: 7 }],
+      ]);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
   } finally {
     globalThis.browser = origBrowser;
   }
@@ -1182,4 +1263,97 @@ test('Cross-browser architecture: Chrome dev/cws & Firefox manifests, platform a
   assert.equal(initAllowRule.condition.resourceTypes.includes('webtransport'), false);
   assert.equal(initAllowRule.condition.resourceTypes.includes('webbundle'), false);
   assert.equal(initAllowRule.condition.resourceTypes.includes('script'), true);
+
+  // 5. Firefox 30k static limit & graceful per-ruleset quota fallback
+  assert.equal(chromePlatform.MAX_STATIC_RULES_TOTAL, 330000);
+  assert.equal(firefoxPlatform.MAX_STATIC_RULES_TOTAL, 30000);
+
+  const origChrome = globalThis.chrome;
+  const enabledCalls = [];
+  globalThis.chrome = {
+    runtime: {
+      getManifest: () => ({
+        declarative_net_request: {
+          rule_resources: [
+            { id: 'ads', enabled: true },
+            { id: 'privacy', enabled: true },
+            { id: 'security', enabled: true },
+            { id: 'redirects', enabled: true },
+          ],
+        },
+      }),
+    },
+    declarativeNetRequest: {
+      updateEnabledRulesets: async ({ enableRulesetIds = [] }) => {
+        if (enableRulesetIds.length > 1) {
+          throw new Error('Quota exceeded');
+        }
+        if (enableRulesetIds[0] === 'security') {
+          throw new Error('Security ruleset exceeds 30000 limit');
+        }
+        enabledCalls.push(...enableRulesetIds);
+      },
+    },
+  };
+  try {
+    await dynamicRules.syncEnabledStaticRulesets(storageMod.DEFAULT_SETTINGS);
+    assert.deepEqual(enabledCalls, ['redirects', 'ads', 'privacy']);
+  } finally {
+    globalThis.chrome = origChrome;
+  }
+
+  // 6. Compact 30k budget ranking prioritizes consensus/high-signal rules & security pairs blocks with redirects
+  const {
+    buildDomainConsensusMap,
+    expandAndTrimSecurityRules,
+    trimRulesForCompactBudget,
+  } = await import('../build/compile-rules.mjs');
+  const consensus = buildDomainConsensusMap([
+    '||imasdk.googleapis.com^\n||single.example^',
+    '||imasdk.googleapis.com^',
+  ]);
+  assert.equal(consensus.get('imasdk.googleapis.com'), 2);
+  assert.equal(consensus.get('single.example'), 1);
+
+  const ranked = trimRulesForCompactBudget(
+    [
+      {
+        id: 1,
+        priority: 1,
+        action: { type: 'block' },
+        condition: { urlFilter: '||obscure-very-long-subpath.example/banner/foo/bar/baz/123.js', initiatorDomains: ['onlyone.example'] },
+      },
+      {
+        id: 2,
+        priority: 1,
+        action: { type: 'block' },
+        condition: { urlFilter: '||single.example^' },
+      },
+      {
+        id: 3,
+        priority: 1,
+        action: { type: 'block' },
+        condition: { urlFilter: '||imasdk.googleapis.com^', domainType: 'thirdParty' },
+      },
+    ],
+    1,
+    [],
+    consensus,
+  );
+  assert.equal(ranked.length, 1);
+  assert.equal(ranked[0].condition.urlFilter, '||imasdk.googleapis.com^');
+
+  const compactSecurity = expandAndTrimSecurityRules(
+    [
+      { id: 1, priority: 1, action: { type: 'block' }, condition: { urlFilter: '||malware1.test^' } },
+      { id: 2, priority: 500000, action: { type: 'redirect', redirect: { extensionPath: '/src/blocked/blocked.html' } }, condition: { urlFilter: '||malware1.test^', resourceTypes: ['main_frame'] } },
+      { id: 3, priority: 1, action: { type: 'block' }, condition: { urlFilter: '||malware2.test^' } },
+      { id: 4, priority: 500000, action: { type: 'redirect', redirect: { extensionPath: '/src/blocked/blocked.html' } }, condition: { urlFilter: '||malware2.test^', resourceTypes: ['main_frame'] } },
+    ],
+    2,
+    consensus,
+  );
+  assert.equal(compactSecurity.length, 2);
+  assert.equal(compactSecurity.some((r) => r.action?.type === 'block'), true);
+  assert.equal(compactSecurity.some((r) => r.action?.type === 'redirect'), true);
 });

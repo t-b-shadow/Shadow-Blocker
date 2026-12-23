@@ -1,27 +1,27 @@
 {
-  "generatedAt": "2026-12-19T09:36:32.487Z",
+  "generatedAt": "2026-12-23T09:54:15.154Z",
   "compactMode": false,
   "rulesets": {
     "ads": {
-      "rules": 58761,
+      "rules": 62886,
       "regexRules": 0,
-      "errors": 2838,
+      "errors": 3008,
       "limitations": []
     },
     "privacy": {
-      "rules": 57052,
+      "rules": 98000,
       "regexRules": 0,
-      "errors": 8,
+      "errors": 1483,
       "limitations": []
     },
     "annoyances": {
-      "rules": 2513,
+      "rules": 4536,
       "regexRules": 0,
-      "errors": 1,
+      "errors": 4,
       "limitations": []
     },
     "security": {
-      "rules": 73489,
+      "rules": 73395,
       "regexRules": 0,
       "errors": 5,
       "limitations": []
@@ -33,28 +33,28 @@
       "limitations": []
     }
   },
-  "totalRules": 191836,
+  "totalRules": 238838,
   "totalRegexRules": 0,
-  "redirectStubs": 17,
+  "redirectStubs": 30,
   "cosmetic": {
-    "genericAds": 13330,
-    "genericAnnoyances": 15313,
-    "conditionalAds": 314,
-    "conditionalAnnoyances": 231,
-    "domains": 26615,
-    "skipped": 580
+    "genericAds": 13397,
+    "genericAnnoyances": 16232,
+    "conditionalAds": 343,
+    "conditionalAnnoyances": 826,
+    "domains": 48563,
+    "skipped": 4154
   },
   "procedural": {
-    "parsed": 388,
-    "domains": 381,
+    "parsed": 1528,
+    "domains": 1480,
     "generic": 0,
-    "skipped": 31
+    "skipped": 359
   },
   "scriptlets": {
-    "parsed": 840,
-    "uniqueFunctions": 28,
-    "domains": 505,
-    "generic": 0,
-    "skipped": 154
+    "parsed": 14974,
+    "uniqueFunctions": 91,
+    "domains": 9162,
+    "generic": 10,
+    "skipped": 230
   }
 }

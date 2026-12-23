@@ -73,7 +73,6 @@
 #Adv9{display:none!important}
 #AdvContainer{display:none!important}
 #AdvFooter{display:none!important}
-#AdvHeader{display:none!important}
 #Adv_Footer{display:none!important}
 #AdvertMid1{display:none!important}
 #AdvertMid2{display:none!important}
@@ -1290,6 +1289,7 @@
 #adsLREC{display:none!important}
 #adsLeft{display:none!important}
 #adsLinkFooter{display:none!important}
+#adsMiddle{display:none!important}
 #adsMobileFixed{display:none!important}
 #adsMpu{display:none!important}
 #adsPanel{display:none!important}
@@ -1686,7 +1686,6 @@
 #advert_mpu{display:none!important}
 #advert_right1{display:none!important}
 #advert_sky{display:none!important}
-#advert_top{display:none!important}
 #advertblock{display:none!important}
 #advertborder{display:none!important}
 #adverticum_r_above{display:none!important}
@@ -3652,7 +3651,6 @@
 #sponsorResults{display:none!important}
 #sponsorSpot{display:none!important}
 #sponsorTab{display:none!important}
-#sponsorText{display:none!important}
 #sponsorTextLink{display:none!important}
 #sponsor_300x250{display:none!important}
 #sponsor_ad{display:none!important}
@@ -3857,7 +3855,6 @@
 #topAdSpace_div{display:none!important}
 #topAdWrapper{display:none!important}
 #topAdcontainer{display:none!important}
-#topAds{display:none!important}
 #topAds1{display:none!important}
 #topAds2{display:none!important}
 #topAdsContainer{display:none!important}
@@ -4674,7 +4671,6 @@
 .ad-bigbox-double-inread{display:none!important}
 .ad-bigbox-fixed{display:none!important}
 .ad-bigsize{display:none!important}
-.ad-billboard{display:none!important}
 .ad-bline{display:none!important}
 .ad-block--300{display:none!important}
 .ad-block--leader{display:none!important}
@@ -4875,7 +4871,6 @@
 .ad-filmstrip{display:none!important}
 .ad-first{display:none!important}
 .ad-fix{display:none!important}
-.ad-fixed{display:none!important}
 .ad-flag{display:none!important}
 .ad-flex{display:none!important}
 .ad-flex-center{display:none!important}
@@ -5004,7 +4999,6 @@
 .ad-leaderboard-base{display:none!important}
 .ad-leaderboard-companion{display:none!important}
 .ad-leaderboard-container{display:none!important}
-.ad-leaderboard-flex{display:none!important}
 .ad-leaderboard-footer{display:none!important}
 .ad-leaderboard-header{display:none!important}
 .ad-leaderboard-middle{display:none!important}
@@ -5028,7 +5022,6 @@
 .ad-link-right{display:none!important}
 .ad-links-text{display:none!important}
 .ad-list-desktop{display:none!important}
-.ad-loaded{display:none!important}
 .ad-loader{display:none!important}
 .ad-location{display:none!important}
 .ad-location-container{display:none!important}
@@ -6032,7 +6025,6 @@
 .adWord{display:none!important}
 .adWords-bg{display:none!important}
 .adWrapLg{display:none!important}
-.adWrapper{display:none!important}
 .adWrapper1{display:none!important}
 .adZone{display:none!important}
 .adZoneRight{display:none!important}
@@ -6131,7 +6123,6 @@
 .ad_adv{display:none!important}
 .ad_after_section{display:none!important}
 .ad_amazon{display:none!important}
-.ad_area{display:none!important}
 .ad_area_two{display:none!important}
 .ad_back{display:none!important}
 .ad_background{display:none!important}
@@ -7619,7 +7610,6 @@
 .adtips{display:none!important}
 .adtips1{display:none!important}
 .adtoggle{display:none!important}
-.adtop{display:none!important}
 .adtop-border{display:none!important}
 .adtops{display:none!important}
 .adtower{display:none!important}
@@ -8713,7 +8703,6 @@
 .block-ad-leaderboard{display:none!important}
 .block-ad-wrapper{display:none!important}
 .block-admanager{display:none!important}
-.block-ads{display:none!important}
 .block-ads-bottom{display:none!important}
 .block-ads-home{display:none!important}
 .block-ads-system{display:none!important}
@@ -9006,7 +8995,6 @@
 .centerad{display:none!important}
 .centerads{display:none!important}
 .centeradv{display:none!important}
-.centered-ad{display:none!important}
 .ch-ad-item{display:none!important}
 .channel--ad{display:none!important}
 .channel-ad{display:none!important}
@@ -9949,7 +9937,6 @@
 .head_advert{display:none!important}
 .headad{display:none!important}
 .headadcontainer{display:none!important}
-.header-ad{display:none!important}
 .header-ad-area{display:none!important}
 .header-ad-banner{display:none!important}
 .header-ad-box{display:none!important}
@@ -9969,7 +9956,6 @@
 .header-adcode{display:none!important}
 .header-adplace{display:none!important}
 .header-ads{display:none!important}
-.header-ads-area{display:none!important}
 .header-ads-container{display:none!important}
 .header-ads-holder{display:none!important}
 .header-ads-wrap{display:none!important}
@@ -10684,7 +10670,6 @@
 .mob-hero-banner-ad-wrap{display:none!important}
 .mob_ads{display:none!important}
 .mobads{display:none!important}
-.mobile-ad{display:none!important}
 .mobile-ad-container{display:none!important}
 .mobile-ad-negative-space{display:none!important}
 .mobile-ad-placeholder{display:none!important}
@@ -11424,7 +11409,6 @@
 .sb_ad{display:none!important}
 .sb_ad_holder{display:none!important}
 .sc-ad{display:none!important}
-.scad{display:none!important}
 .script-ad{display:none!important}
 .scroll-ad-item-container{display:none!important}
 .scroll-ads{display:none!important}
@@ -11896,7 +11880,6 @@
 .sterra-ad{display:none!important}
 .stick-ad-container{display:none!important}
 .stickad{display:none!important}
-.sticky-ad{display:none!important}
 .sticky-ad-bottom{display:none!important}
 .sticky-ad-container{display:none!important}
 .sticky-ad-footer{display:none!important}
@@ -12535,7 +12518,6 @@ AD-SLOT{display:none!important}
 DFP-AD{display:none!important}
 [class^="adDisplay-module"]{display:none!important}
 [class^="amp-ad-"]{display:none!important}
-[class^="div-gpt-ad"]{display:none!important}
 [data-ad-cls]{display:none!important}
 [data-ad-manager-id]{display:none!important}
 [data-ad-module]{display:none!important}
@@ -12568,6 +12550,7 @@ DFP-AD{display:none!important}
 [href^="https://aads.com/campaigns/"]{display:none!important}
 [href^="https://ad.admitad.com/"]{display:none!important}
 [href^="https://ad1.adfarm1.adition.com/"]{display:none!important}
+[href^="https://affil.trezor.io"]{display:none!important}
 [href^="https://affiliate.fastcomet.com/"] > img{display:none!important}
 [href^="https://antiagingbed.com/discount/"] > img{display:none!important}
 [href^="https://ap.octopuspop.com/click/"] > img{display:none!important}
@@ -13086,7 +13069,6 @@ div[id*="ScriptRoot"]{display:none!important}
 .amp-flying-carpet-text-border{display:none!important}
 .amp-sticky-ad-custom{display:none!important}
 .amp-sticky-ads{display:none!important}
-.amp-unresolved{display:none!important}
 .amp_ad_1{display:none!important}
 .amp_ad_header{display:none!important}
 .amp_ad_wrapper{display:none!important}
@@ -13094,7 +13076,6 @@ div[id*="ScriptRoot"]{display:none!important}
 .ct_ampad{display:none!important}
 .spotim-amp-list-ad{display:none!important}
 AMP-AD{display:none!important}
-amp-ad{display:none!important}
 amp-ad-custom{display:none!important}
 amp-connatix-player{display:none!important}
 amp-fx-flying-carpet{display:none!important}
@@ -13192,8 +13173,6 @@ amp-fx-flying-carpet{display:none!important}
 .widget_outbrain_widget{display:none!important}
 a[data-oburl^="https://paid.outbrain.com/network/redir?"]{display:none!important}
 a[data-redirect^="https://paid.outbrain.com/network/redir?"]{display:none!important}
-a[href^="https://paid.outbrain.com/network/redir?"]{display:none!important}
-a[onmousedown^="this.href='https://paid.outbrain.com/network/redir?"]{display:none!important}
 a[onmousedown^="this.href='https://paid.outbrain.com/network/redir?"] + .ob_source{display:none!important}
 #block-boxes-taboola{display:none!important}
 #block-taboolablock{display:none!important}
@@ -13326,5 +13305,93 @@ div[id^="zergnet-widget"]{display:none!important}
 .ad.reform-top{display:none!important}
 .reform-top-container{display:none!important}
 .section-subheader > .section-hotel-prices-header{display:none!important}
+[href*="/afu.php"]{display:none!important}
+a[href^="https://syndication.exdynsrv.com/splash.php"]{display:none!important}
+.aff-content-col{display:none!important}
+.aff-inner-col{display:none!important}
+.aff-item-list{display:none!important}
+.inplayer-ad{display:none!important}
+[href^="https://www.onclickperformance.com/"]{display:none!important}
+[data-lnguri*="vipbox"]{display:none!important}
+[href*="passtechusa.com"]{display:none!important}
+.trafficjunky-float-right{display:none!important}
+[href^="https://t.mobtyb.com/"]{display:none!important}
+a[href^="http://www.poweredbyliquidfire.mobi/"]{display:none!important}
+.happy-inside-player{display:none!important}
+[href^="https://go.smljmp.com/"]{display:none!important}
+.blocker-notice{display:none!important}
+.blocker-overlay{display:none!important}
+.exo-horizontal{display:none!important}
+[href^="https://popcash.net/"]{display:none!important}
+[href^="https://adult.xyz/"]{display:none!important}
+.ave-pl{display:none!important}
+.bottom-hor-block{display:none!important}
+.brs-block{display:none!important}
+.advboxemb{display:none!important}
+[href^="//look.utndln.com/offer"]{display:none!important}
+[href^="https://track.wg-aff.com/click"]{display:none!important}
+[href="//xxxrevpushclcdu.com/app.webp"]{display:none!important}
+.wgAdBlockMessage{display:none!important}
+[href^="//producebreed.com/"]{display:none!important}
+[href*="uselnk.com/"]{display:none!important}
+.glx-watermark-container{display:none!important}
+[href^="http://referrer.website/"]{display:none!important}
+#sidearm-adblock-modal{display:none!important}
+[href^="https://klsdee.com/"]{display:none!important}
+.overlay-advertising-new{display:none!important}
+.header-menu-bottom-ads{display:none!important}
+.rkads{display:none!important}
+#bt-ads{display:none!important}
+.mdp-deblocker-wrapper{display:none!important}
+.amp-ad-inner{display:none!important}
+#placeAds{display:none!important}
+a[href*="/go.php?a_aid="]{display:none!important}
+[class^="div-gpt-ad"]:not([style^="width: 1px; height: 1px; position: absolute; left: -10000px; top: -"]){display:none!important}
+.samBannerUnit{display:none!important}
+.samCodeUnit{display:none!important}
+body > #js-adContainer.adBlock{display:none!important}
+#mobile-adhesion:not(#style_important){display:none!important}
+#ad-300x250_mid_mobile{display:none!important}
+amp-iframe[src^="https://ad.vidverto.io/"]{display:none!important}
+.sp_ad_box_top{display:none!important}
+.happy-header-mobile{display:none!important}
+.standard-article-vertical-ad{display:none!important}
+.header-ad-mobile{display:none!important}
+.under-player-ad-mobile{display:none!important}
+.california-sticky-footer-ad-container{display:none!important}
+.happy-under-player-mobile{display:none!important}
+.b-mobile-spots{display:none!important}
+#ad_inview_area{display:none!important}
+.page__top > div.universal-ad{display:none!important}
+div[class^="MidArticleAdUnit_mobile_"]{display:none!important}
+div[class^="PrimisMidArticleAdUnit_mobile_"]{display:none!important}
+iframe[width="320"][height="50"]{display:none!important}
+amp-iframe[src^="https://html.redtram.com/"]{display:none!important}
+#mgid_iframe1{display:none!important}
+amp-embed[type="24smi"]{display:none!important}
+amp-embed[type="smi2"]{display:none!important}
+amp-embed[type="outbrain"]{display:none!important}
+amp-embed[type="engageya"]{display:none!important}
+amp-iframe[src^="https://ad.mediawayss.com/"]{display:none!important}
+amp-iframe[src^="https://widgets.outbrain.com"]{display:none!important}
+.amp-ad container{display:none!important}
+.amp_ad{display:none!important}
+amp-sticky-ad{display:none!important}
+body > style + div[id="ics"]{display:none!important}
 #cxense-recs-in-article{display:none!important}
 .embed-responsive-trendmd{display:none!important}
+.DCDOr{display:none!important}
+div[data-testid="prism-taboola"]{display:none!important}
+.ninja-recommend-block{display:none!important}
+img[src^="//counter.ukr.net/"]{display:none!important}
+#qoo-counter{display:none!important}
+#ramblerCounter{display:none!important}
+#top100counter{display:none!important}
+.plugin-daily_count{display:none!important}
+a[href^="http://click.hotlog.ru/"]{display:none!important}
+a[href^="http://hitcounter.ru/top/stat.php"]{display:none!important}
+a[href^="http://top.mail.ru/jump"]{display:none!important}
+a[href^="http://top100.rambler.ru/"]{display:none!important}
+a[href^="https://top.mail.ru/jump"]{display:none!important}
+img[src*="counter.yadro.ru"]{display:none!important}
+img[src^="http://c.bigmir.net/"]{display:none!important}

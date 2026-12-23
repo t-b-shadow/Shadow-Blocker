@@ -90,9 +90,8 @@ export async function packageRelease() {
 
   const v = pkg.version;
   const chromeDevZip = `shadow-blocker-v${v}-chrome-dev.zip`;
-  const firefoxFullZip = `shadow-blocker-v${v}-firefox-full.zip`;
   const chromeCwsZip = `shadow-blocker-v${v}-chrome-cws.zip`;
-  const firefoxCompactZip = `shadow-blocker-v${v}-firefox-compact.zip`;
+  const firefoxZip = `shadow-blocker-v${v}-firefox.zip`;
 
   const rulesetsBackup = await snapshotDir(RULESETS_DIR);
   const resourcesBackup = await snapshotDir(RESOURCES_DIR);
@@ -101,19 +100,17 @@ export async function packageRelease() {
   await fs.mkdir(RELEASE_DIR, { recursive: true });
 
   try {
-    // 1. Full ~191k ruleset archives (Chrome Developer Mode + Firefox Full)
+    // 1. Chrome Dev (~239k rules) + Firefox MV3 (auto-capped <= 30k Gecko quota)
     await buildDist({ targets: ['chrome', 'firefox'] });
     createZipFromDir(path.join(DIST_ROOT, 'chrome'), path.join(RELEASE_DIR, chromeDevZip));
-    createZipFromDir(path.join(DIST_ROOT, 'firefox'), path.join(RELEASE_DIR, firefoxFullZip));
+    createZipFromDir(path.join(DIST_ROOT, 'firefox'), path.join(RELEASE_DIR, firefoxZip));
 
-    // 2. Compact <30k archives (Chrome Web Store without DNR feedback + Firefox Compact)
+    // 2. Chrome Web Store (<30k compact, without declarativeNetRequestFeedback)
     await buildCompactRulesetsInPlace();
     await buildTargetDist('chrome-cws');
-    await buildTargetDist('firefox');
     createZipFromDir(path.join(DIST_ROOT, 'chrome-cws'), path.join(RELEASE_DIR, chromeCwsZip));
-    createZipFromDir(path.join(DIST_ROOT, 'firefox'), path.join(RELEASE_DIR, firefoxCompactZip));
 
-    const archiveNames = [chromeDevZip, chromeCwsZip, firefoxFullZip, firefoxCompactZip];
+    const archiveNames = [chromeDevZip, chromeCwsZip, firefoxZip];
     const checksumLines = [];
     for (const fileName of archiveNames) {
       const digest = await sha256File(path.join(RELEASE_DIR, fileName));
